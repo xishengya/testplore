@@ -11,7 +11,7 @@ import { comparePng, redact, writeReport } from '../dist/report.js';
 async function withTemp(callback) {
   const root = fileURLToPath(new URL('../.scratch/', import.meta.url));
   await mkdir(root, { recursive: true });
-  const directory = await mkdtemp(join(root, 'agent-test-kit-report-'));
+  const directory = await mkdtemp(join(root, 'testplore-report-'));
   try { return await callback(directory); }
   finally { await rm(directory, { recursive: true, force: true }); }
 }

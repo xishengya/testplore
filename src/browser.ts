@@ -332,8 +332,8 @@ export class BrowserPage {
   private readonly requests = new Map<string, NetworkEntry>();
   private readonly loaded = new Set<string>();
   private readonly secretSelectors = new Set<string>();
-  private readonly probeWorld = `agent-test-kit-${randomUUID()}`;
-  private readonly policyBinding = `atk_policy_${randomUUID().replaceAll('-', '')}`;
+  private readonly probeWorld = `testplore-${randomUUID()}`;
+  private readonly policyBinding = `testplore_policy_${randomUUID().replaceAll('-', '')}`;
   private frameId = '';
   private stopped = false;
   private closing?: Promise<void>;
@@ -595,7 +595,7 @@ export class BrowserPage {
   async reject(step: RejectionStep, url: string): Promise<{ outcome: Outcome; message: string; rejection: RejectionObservation }> {
     const decision = this.owner.authorize(url, step.request.method, false);
     if (!decision.allowed) throw new TestError('blocked', decision.reason ?? 'Negative submission is not authorized');
-    const id = `atk_feedback_${randomUUID().replaceAll('-', '')}`, since = this.network.length;
+    const id = `testplore_feedback_${randomUUID().replaceAll('-', '')}`, since = this.network.length;
     const expected = step.rejection;
     const observation: RejectionObservation = { constraint: step.constraint, via: expected.via, matchedRequests: 0, rejectionMatched: false, feedback: 'missing', unchanged: 'not-checked' };
     type Response = { status?: number; bytes: number; done: boolean; matched: boolean; problem?: string };
@@ -707,7 +707,7 @@ export class BrowserPage {
   }
 
   async screenshot(masks: string[] = []): Promise<Buffer> {
-    const id = `agent-test-mask-${randomUUID()}`;
+    const id = `testplore-mask-${randomUUID()}`;
     try {
       await this.probe({ op: 'mask', selectors: [...new Set([...masks, ...this.secretSelectors])], id });
       const screenshot = await this.rpc<{ data: string }>('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false });

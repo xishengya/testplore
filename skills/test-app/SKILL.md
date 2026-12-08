@@ -1,11 +1,11 @@
 ---
 name: test-app
-description: 使用 Agent Test Kit 对已授权 Web 系统执行不占用用户桌面的后台测试，检查业务流程、重复名称等已确认约束的拒绝与错误反馈、界面交互、只读接口和响应式布局，并输出可复现证据。需要已配置的 agent-test-kit MCP 服务，或本地 Node.js CLI。
+description: 使用 testplore 对已授权 Web 系统执行不占用用户桌面的后台测试，检查业务流程、重复名称等已确认约束的拒绝与错误反馈、界面交互、只读接口和响应式布局，并输出可复现证据。需要已配置的 testplore MCP 服务，或本地 Node.js CLI。
 ---
 
 # 后台 Web 测试
 
-使用独立 agent-test-kit 服务，以 headless 浏览器直接 CDP 测试，不依赖任何特定 Agent 产品，也不使用 Playwright。未连接 MCP 时可通过插件根目录的 `node dist/cli.js` 调用同等 CLI 能力；先运行 `doctor` 和 `validate`。不要自动安装、注册插件、修改宿主设置或连接用户当前浏览器。
+使用独立 testplore 服务，以 headless 浏览器直接 CDP 测试，不依赖任何特定 Agent 产品，也不使用 Playwright。未连接 MCP 时可通过插件根目录的 `node dist/cli.js` 调用同等 CLI 能力；先运行 `doctor` 和 `validate`。不要自动安装、注册插件、修改宿主设置或连接用户当前浏览器。
 
 ## 范围和输入
 

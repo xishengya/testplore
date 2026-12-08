@@ -8,7 +8,7 @@ import { configSchema, planSchema, type TestPlan } from './contracts.js';
 import { TestEngine, loadConfig, defaultRunRoot } from './engine.js';
 import { serveMcp } from './mcp.js';
 
-const usage = `agent-test-kit 0.1.0 — 通用后台 Web 测试
+const usage = `testplore 0.1.1 — 通用后台 Web 测试
 
 node dist/cli.js doctor
 node dist/cli.js schema --kind config|plan
@@ -33,7 +33,7 @@ async function main(): Promise<void> {
   const output = (value: unknown) => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
   if (!command || command === 'help' || values.help) { process.stdout.write(usage); return; }
   if (command === 'doctor') {
-    const executable = await findBrowser(process.env.AGENT_TEST_KIT_BROWSER);
+    const executable = await findBrowser(process.env.TESTPLORE_BROWSER);
     output({ node: process.version, browser: executable ?? null, ready: Boolean(executable), protocol: 'CDP', headlessOnly: true, defaultRunRoot, runtimeDependencies: ['Node.js >=22.12', 'Chromium or Edge installed separately'], note: 'Does not launch a browser or connect to a target.' });
     if (!executable) process.exitCode = 2;
     return;
@@ -44,7 +44,7 @@ async function main(): Promise<void> {
   }
   if (!values.config) throw new Error('--config is required; implicit target discovery is not allowed');
   const config = await loadConfig(path.resolve(values.config));
-  config.browser.executable ??= process.env.AGENT_TEST_KIT_BROWSER;
+  config.browser.executable ??= process.env.TESTPLORE_BROWSER;
   const engine = new TestEngine(config);
   if (command === 'mcp') { await serveMcp(engine); return; }
   if (command === 'validate') {

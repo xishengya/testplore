@@ -1,7 +1,7 @@
 {
-  "name": "agent-test-kit",
-  "displayName": "Agent Test Kit",
-  "version": "0.1.0",
+  "name": "testplore",
+  "displayName": "testplore",
+  "version": "0.1.1",
   "description": "通过独立 MCP/CLI 与直接 CDP 进行后台 Web 测试；此清单仅提供可选的 Qoder Skill 入口。",
   "keywords": ["testing", "mcp", "cdp", "agent-neutral"]
 }

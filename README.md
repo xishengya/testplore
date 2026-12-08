@@ -1,10 +1,10 @@
-# Agent Test Kit
+# testplore
 
 供不同 Agent 使用的后台 Web 测试工具，通过 **MCP stdio 或 CLI** 接入，以独立 headless Chromium 进程和直接 CDP 执行测试。不依赖特定 Agent 宿主、Playwright 或 Puppeteer。
 
-**当前版本：0.1.0** · **Node.js：>= 22.12.0** · **浏览器：另行安装 Chrome、Edge 或 Chromium**
+**当前版本：0.1.1** · **Node.js：>= 22.12.0** · **浏览器：另行安装 Chrome、Edge 或 Chromium**
 
-[下载发行版](https://github.com/xishengya/agent-test-kit/releases/tag/v0.1.0) · [完整使用说明](USAGE.txt) · [项目配置示例](examples/project.example.json) · [测试计划示例](examples/plan.example.json) · [MCP 配置示例](examples/mcp.example.json)
+[下载发行版](https://github.com/xishengya/testplore/releases/tag/v0.1.1) · [完整使用说明](USAGE.txt) · [项目配置示例](examples/project.example.json) · [测试计划示例](examples/plan.example.json) · [MCP 配置示例](examples/mcp.example.json)
 
 > 只测试明确授权的目标。默认限制为只读请求，但 GET 和登录仍可能产生服务端副作用。负向测试也可能被错误接受并写入，不能因为“预期失败”而跳过写入授权。
 
@@ -25,8 +25,8 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `agent-test-kit-0.1.0.zip` | 解压后直接通过 CLI/MCP 运行 |
-| `agent-test-kit-0.1.0.tgz` | 通过 npm 安装到指定目录，供 Node.js/MCP 宿主使用 |
+| `testplore-0.1.1.zip` | 解压后直接通过 CLI/MCP 运行 |
+| `testplore-0.1.1.tgz` | 通过 npm 安装到指定目录，供 Node.js/MCP 宿主使用 |
 | `SHA256SUMS.txt` | 两种安装包的 SHA-256 完整性校验值 |
 
 两种安装包均包含编译后的 `dist`、生产依赖、通用示例、Skill 和说明文档；不包含本项目开发源码、回归测试、私有项目配置、凭据、视觉基线或测试证据。**不需要再运行 `npm ci` 或构建**，但 Node.js 和浏览器必须单独准备。此版本不发布到 npm 公共注册表。
@@ -37,8 +37,8 @@
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\agent-test-kit-0.1.0.zip -Algorithm SHA256
-Get-FileHash .\agent-test-kit-0.1.0.tgz -Algorithm SHA256
+Get-FileHash .\testplore-0.1.1.zip -Algorithm SHA256
+Get-FileHash .\testplore-0.1.1.tgz -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -66,7 +66,7 @@ shasum -a 256 -c SHA256SUMS.txt
 npm install --prefix "<安装目录>" "<tgz绝对路径>" --offline --ignore-scripts --no-audit --no-fund
 ```
 
-插件根目录为 `<安装目录>/node_modules/agent-test-kit`。建议使用新的专用目录，避免已有项目的依赖影响离线安装；无需全局安装。包中已捆绑生产依赖，`--offline` 禁止 npm 从注册表下载依赖。
+插件根目录为 `<安装目录>/node_modules/testplore`。建议使用新的专用目录，避免已有项目的依赖影响离线安装；无需全局安装。包中已捆绑生产依赖，`--offline` 禁止 npm 从注册表下载依赖。
 
 ## 首次运行
 
@@ -80,7 +80,7 @@ node dist/cli.js schema --kind config
 node dist/cli.js schema --kind plan
 ```
 
-`doctor` 只检查运行条件，不启动浏览器或访问目标。找不到浏览器时，可通过环境变量 `AGENT_TEST_KIT_BROWSER` 或项目配置的 `browser.executable` 指定其可执行文件绝对路径；工具不会自动下载浏览器。
+`doctor` 只检查运行条件，不启动浏览器或访问目标。找不到浏览器时，可通过环境变量 `TESTPLORE_BROWSER` 或项目配置的 `browser.executable` 指定其可执行文件绝对路径；工具不会自动下载浏览器。
 
 ### 2. 建立自己的配置与计划
 
@@ -118,10 +118,10 @@ node dist/cli.js run --config examples/project.local.json --plan examples/plan.l
 ```json
 {
   "mcpServers": {
-    "agent-test-kit": {
+    "testplore": {
       "command": "node",
       "args": [
-        "/absolute/path/to/agent-test-kit/dist/cli.js",
+        "/absolute/path/to/testplore/dist/cli.js",
         "mcp",
         "--config",
         "/absolute/path/to/project.local.json"
@@ -149,7 +149,7 @@ node dist/cli.js run --config examples/project.local.json --plan examples/plan.l
 
 接入后可向 Agent 提出：
 
-> 使用 Agent Test Kit 检查已配置项目。先读取授权范围并列出页面、角色、宽度及状态矩阵，只在已有授权内执行；不得扩大写权限。区分通过、失败、受阻、待确认和未测，提供复现证据，不把接口通过当成 UI 通过。
+> 使用 testplore 检查已配置项目。先读取授权范围并列出页面、角色、宽度及状态矩阵，只在已有授权内执行；不得扩大写权限。区分通过、失败、受阻、待确认和未测，提供复现证据，不把接口通过当成 UI 通过。
 
 没有 MCP 时也可使用 CLI；可供 Agent 参考的测试工作流见 [skills/test-app/SKILL.md](skills/test-app/SKILL.md)。
 
@@ -192,8 +192,8 @@ node dist/cli.js purge --config examples/project.local.json --run <运行ID> --y
 仅在源码仓库执行以下流程；预构建安装包不包含本项目 `src`、`test` 和 TypeScript 构建配置。
 
 ```sh
-git clone https://github.com/xishengya/agent-test-kit.git
-cd agent-test-kit
+git clone https://github.com/xishengya/testplore.git
+cd testplore
 npm ci
 npm run typecheck
 npm test
@@ -217,5 +217,7 @@ ZIP 使用同一个 npm 包的 `package/` 内容作为根目录，保留点文�
 ## 更新与卸载
 
 更新前停止 MCP 服务和正在运行的测试，保留仍需使用的本地配置与证据；新版本安装到独立目录，再更新宿主中的绝对路径。卸载时，在停止服务、确认数据保留范围后移除专用安装目录，并从宿主删除对应 MCP 条目。
+
+从 `v0.1.0` 升级到 `v0.1.1` 时，使用新的包名和 MCP 服务键 `testplore`、浏览器环境变量 `TESTPLORE_BROWSER`，并更新安装及配置的绝对路径。历史 `v0.1.0` 保留，不重写旧 tag。旧证据保留，不自动迁移或删除；新版拥有者标记随工具改名，旧运行如需清理，须由原版本在原目录管理，并另行获得明确确认。
 
 本仓库尚未声明开源许可证；私有仓库访问权限不等同于获得开源再分发授权，捆绑的第三方依赖遵循各自许可证。

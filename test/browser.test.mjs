@@ -266,9 +266,9 @@ test('background browser detects working, inert, covered, narrow and scope-block
   await mkdir(root, { recursive: true });
   const temporary = await mkdtemp(path.join(root, 'browser-verification-'));
   const site = await fixture();
-  process.env.ATK_FIXTURE_USER = 'fixture-user';
-  process.env.ATK_FIXTURE_PASSWORD = randomUUID();
-  const config = configSchema.parse({ version: 1, name: 'fixture', baseUrl: site.url, browser: { timeoutMs: 1800 }, allowedWrites: [{ method: 'POST', path: '/auth/login' }], roles: [{ name: 'tester', login: { url: '/login', username: { selector: '#username', env: 'ATK_FIXTURE_USER' }, password: { selector: '#password', env: 'ATK_FIXTURE_PASSWORD' }, submit: '#login button', success: { kind: 'visible', selector: '#ready' } } }], viewports: [{ name: 'desktop', width: 1000, height: 800 }], artifacts: { screenshots: 'failure' } });
+  process.env.TESTPLORE_FIXTURE_USER = 'fixture-user';
+  process.env.TESTPLORE_FIXTURE_PASSWORD = randomUUID();
+  const config = configSchema.parse({ version: 1, name: 'fixture', baseUrl: site.url, browser: { timeoutMs: 1800 }, allowedWrites: [{ method: 'POST', path: '/auth/login' }], roles: [{ name: 'tester', login: { url: '/login', username: { selector: '#username', env: 'TESTPLORE_FIXTURE_USER' }, password: { selector: '#password', env: 'TESTPLORE_FIXTURE_PASSWORD' }, submit: '#login button', success: { kind: 'visible', selector: '#ready' } } }], viewports: [{ name: 'desktop', width: 1000, height: 800 }], artifacts: { screenshots: 'failure' } });
   const engine = new TestEngine(config, path.join(temporary, 'runs'));
   const run = async plan => { const job = engine.start(plan); return engine.wait(job.id); };
   const runWithConfig = async (plan, overrides) => {
@@ -329,7 +329,7 @@ test('background browser detects working, inert, covered, narrow and scope-block
       assert.equal(report.cleanup.temporaryProfilesRemoved, true);
       assert.ok(report.artifacts.some(a => a.kind === 'screenshot'));
       const saved = await readFile(path.join(temporary, 'runs', report.id, 'report.json'), 'utf8');
-      assert.ok(!saved.includes(process.env.ATK_FIXTURE_PASSWORD));
+      assert.ok(!saved.includes(process.env.TESTPLORE_FIXTURE_PASSWORD));
       assert.ok(!(await readdir(path.join(temporary, 'runs', report.id))).includes('profiles'));
     });
     await t.test('a response to a request started before click cannot satisfy its network expectation', async () => {
@@ -660,7 +660,7 @@ test('background browser detects working, inert, covered, narrow and scope-block
       assert.match(report.cases[0].steps[1].message, /Password inputs require an authorized environment-variable value, not a literal plan value/);
     });
     await t.test('password inputs accept explicitly authorized environment values', async () => {
-      const envName = 'ATK_FIXTURE_PRIVATE_VALUE';
+      const envName = 'TESTPLORE_FIXTURE_PRIVATE_VALUE';
       const previous = process.env[envName];
       const value = `fixture-only-${randomUUID()}`;
       let authorizedEngine;
@@ -700,6 +700,7 @@ test('background browser detects working, inert, covered, narrow and scope-block
       const client = new Client({ name: 'portable-test-client', version: '1.0.0' });
       try {
         await client.connect(transport);
+        assert.deepEqual(client.getServerVersion(), { name: 'testplore', version: '0.1.1' });
         const tools = await client.listTools();
         assert.ok(tools.tools.some(tool => tool.name === 'start_test_run'));
         const description = await client.callTool({ name: 'describe_project', arguments: {} });
@@ -906,7 +907,7 @@ test('background browser detects working, inert, covered, narrow and scope-block
     // Also close any held response if a regression prevented the release click.
     site.server.closeAllConnections();
     await new Promise(resolve => site.server.close(resolve));
-    delete process.env.ATK_FIXTURE_USER; delete process.env.ATK_FIXTURE_PASSWORD;
+    delete process.env.TESTPLORE_FIXTURE_USER; delete process.env.TESTPLORE_FIXTURE_PASSWORD;
     await rm(temporary, { recursive: true, force: true });
   }
 });

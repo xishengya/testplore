@@ -1,11 +1,11 @@
 {
-  "name": "agent-test-kit",
-  "version": "0.1.0",
+  "name": "testplore",
+  "version": "0.1.1",
   "description": "Agent-neutral background Web testing with direct CDP, MCP and CLI",
   "type": "module",
   "private": true,
   "engines": { "node": ">=22.12.0" },
-  "bin": { "agent-test-kit": "dist/cli.js" },
+  "bin": { "testplore": "dist/cli.js" },
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",

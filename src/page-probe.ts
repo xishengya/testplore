@@ -101,7 +101,7 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
     if (input.op === 'feedback-start' || input.op === 'feedback-read' || input.op === 'feedback-stop') {
       type Watch = { read(): FeedbackObservation; stop(): void };
       const watches = globalThis as unknown as Record<string, Watch>;
-      if (!/^atk_feedback_[a-f0-9]{32}$/.test(input.id)) return { ok: false, reason: 'Invalid feedback observer identifier' };
+      if (!/^testplore_feedback_[a-f0-9]{32}$/.test(input.id)) return { ok: false, reason: 'Invalid feedback observer identifier' };
       if (input.op === 'feedback-stop') {
         watches[input.id]?.stop();
         delete watches[input.id];

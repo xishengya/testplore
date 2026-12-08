@@ -109,7 +109,7 @@ test('negative request paths must already be exact canonical pathnames', () => {
 });
 
 test('reject preflight enforces the declared request policy for both response and client modes before any browser work', async t => {
-  const temporary = await mkdtemp(path.join(tmpdir(), 'atk-rejection-preflight-'));
+  const temporary = await mkdtemp(path.join(tmpdir(), 'testplore-rejection-preflight-'));
   let browserStarts = 0;
   t.mock.method(Browser, 'launch', async () => { browserStarts++; throw new Error('Preflight must not launch a browser'); });
   const engine = new TestEngine(configSchema.parse({
@@ -145,7 +145,7 @@ test('reject preflight enforces the declared request policy for both response an
 });
 
 test('failed startup preserves unverified browser profiles and reports cleanup as blocked', async t => {
-  const temporary = await mkdtemp(path.join(tmpdir(), 'atk-startup-cleanup-'));
+  const temporary = await mkdtemp(path.join(tmpdir(), 'testplore-startup-cleanup-'));
   let marker;
   t.mock.method(Browser, 'launch', async ({ runDir }) => {
     const profile = path.join(runDir, 'browser-profile-owned');

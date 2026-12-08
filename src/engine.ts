@@ -135,7 +135,7 @@ export class TestEngine {
     const report = await this.get(id);
     if (report.state === 'running' || report.state === 'queued') throw new TestError('blocked', 'Cannot remove an active run');
     const root = path.join(this.runRoot, id);
-    if (await readFile(path.join(root, '.run-owner'), 'utf8') !== `agent-test-kit:${id}`) throw new TestError('blocked', 'Run ownership marker is invalid');
+    if (await readFile(path.join(root, '.run-owner'), 'utf8') !== `testplore:${id}`) throw new TestError('blocked', 'Run ownership marker is invalid');
     await rm(root, { recursive: true, force: true });
     this.jobs.delete(id);
   }
@@ -159,7 +159,7 @@ export class TestEngine {
     };
     try {
       await mkdir(profiles, { recursive: true, mode: 0o700 });
-      await writeFile(path.join(dir, '.run-owner'), `agent-test-kit:${report.id}`, { mode: 0o600 });
+      await writeFile(path.join(dir, '.run-owner'), `testplore:${report.id}`, { mode: 0o600 });
       report.state = 'running';
       const pins = await verifyTls(this.config);
       checkAbort();

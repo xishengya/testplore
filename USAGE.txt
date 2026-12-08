@@ -1,15 +1,15 @@
-Agent Test Kit 0.1.0
+testplore 0.1.1
 
 定位
 独立Node.js测试内核，通过标准MCP stdio或CLI供不同Agent使用。浏览器以独立headless实例通过直接CDP控制，不依赖Playwright/Puppeteer，不接管用户正在使用的浏览器和桌面。可选的.qoder-plugin清单只提供Skill入口，不决定核心架构。
 
 运行条件
-Node.js >=22.12；本机单独安装的Chromium、Chrome或Edge；目标测试环境可访问。没有浏览器时运行受阻，不自动下载或安装。可通过AGENT_TEST_KIT_BROWSER指定浏览器可执行文件。
+Node.js >=22.12；本机单独安装的Chromium、Chrome或Edge；目标测试环境可访问。没有浏览器时运行受阻，不自动下载或安装。可通过TESTPLORE_BROWSER指定浏览器可执行文件。
 本机测试仍会占用CPU/内存。严格资源隔离需把整个服务部署到专用机器。当前无远程Worker调度协议。
 
 安装包与源码
-releases/agent-test-kit-0.1.0.zip：根目录直接包含.qoder-plugin/plugin.json，提供可选的Qoder Skill入口，也可解压到独立目录供其他Agent通过CLI/MCP使用。包内已有dist和生产运行依赖，不需要npm ci或编译；Node.js和浏览器仍须单独准备。通过Qoder的本地插件ZIP导入功能安装后，仍须为实际测试项目配置授权和凭据；ZIP不自动注册MCP或连接任何被测系统。
-releases/agent-test-kit-0.1.0.tgz：标准npm离线依赖包，供其他Node.js/MCP宿主安装。示例：npm install --prefix "<安装目录>" "<tgz绝对路径>" --ignore-scripts --no-audit --no-fund。安装后的插件根目录为<安装目录>/node_modules/agent-test-kit；包内已包含生产依赖，但不包含Node.js或浏览器。
+releases/testplore-0.1.1.zip：根目录直接包含.qoder-plugin/plugin.json，提供可选的Qoder Skill入口，也可解压到独立目录供其他Agent通过CLI/MCP使用。包内已有dist和生产运行依赖，不需要npm ci或编译；Node.js和浏览器仍须单独准备。通过Qoder的本地插件ZIP导入功能安装后，仍须为实际测试项目配置授权和凭据；ZIP不自动注册MCP或连接任何被测系统。
+releases/testplore-0.1.1.tgz：标准npm离线依赖包，供其他Node.js/MCP宿主安装。示例：npm install --prefix "<安装目录>" "<tgz绝对路径>" --ignore-scripts --no-audit --no-fund。安装后的插件根目录为<安装目录>/node_modules/testplore；包内已包含生产依赖，但不包含Node.js或浏览器。
 releases/SHA256SUMS.txt记录两种安装包的SHA256，供校验文件完整性，不替代签名或来源验证。发行包不包含开发源码、回归测试或私有配置；源码和内置测试在仓库中保留。
 只有使用仓库源码时才在源码根目录执行npm ci和npm run build。源码自检使用npm test；运行包无需执行构建或测试脚本。npm pack --pack-destination releases可在构建后生成标准npm包，不会发布到npm仓库。
 

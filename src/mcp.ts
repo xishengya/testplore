@@ -5,7 +5,7 @@ import { planSchema, type TestPlan } from './contracts.js';
 import { TestEngine } from './engine.js';
 
 export async function serveMcp(engine: TestEngine): Promise<void> {
-  const server = new McpServer({ name: 'agent-test-kit', version: '0.1.0' });
+  const server = new McpServer({ name: 'testplore', version: '0.1.1' });
   const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }] });
   const wrap = <T>(fn: (args: T) => Promise<unknown> | unknown) => async (args: T) => {
     try { return text(await fn(args)); }
