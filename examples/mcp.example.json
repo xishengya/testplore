@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "agent-test-kit": {
+      "command": "node",
+      "args": [
+        "/absolute/path/to/agent-test-kit/dist/cli.js",
+        "mcp",
+        "--config",
+        "/absolute/path/to/project.json"
+      ]
+    }
+  }
+}

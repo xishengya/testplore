@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.runs/
+.scratch/
+baselines/
+.DS_Store
+__MACOSX/
+*.local.json
+.env*
+*.log

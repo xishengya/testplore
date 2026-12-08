@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "title": "Initial page discovery — not acceptance certification",
+  "cases": [{
+    "id": "home-observation",
+    "title": "Observe the home page at configured viewport sizes",
+    "source": { "kind": "inferred", "reference": "Replace with confirmed product expectations before claiming business correctness" },
+    "steps": [
+      { "type": "navigate", "url": "/" },
+      { "type": "inspect" },
+      { "type": "layout" },
+      { "type": "screenshot", "name": "home" }
+    ]
+  }]
+}

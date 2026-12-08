@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "my-web-project",
+  "baseUrl": "http://127.0.0.1:3000",
+  "allowedOrigins": [],
+  "allowedWrites": [],
+  "deniedPaths": [],
+  "roles": [{ "name": "anonymous" }],
+  "viewports": [
+    { "name": "desktop", "width": 1440, "height": 900 },
+    { "name": "mobile", "width": 390, "height": 844 }
+  ],
+  "artifacts": { "screenshots": "failure", "masks": [] }
+}

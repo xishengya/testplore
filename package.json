@@ -1,0 +1,29 @@
+{
+  "name": "agent-test-kit",
+  "version": "0.1.0",
+  "description": "Agent-neutral background Web testing with direct CDP, MCP and CLI",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=22.12.0" },
+  "bin": { "agent-test-kit": "dist/cli.js" },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test --test-concurrency=1 test/*.test.mjs",
+    "start": "node dist/cli.js",
+    "mcp": "node dist/cli.js mcp",
+    "doctor": "node dist/cli.js doctor"
+  },
+  "files": ["dist", "examples/project.example.json", "examples/plan.example.json", "examples/mcp.example.json", "skills", ".qoder-plugin", "USAGE.txt"],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "pngjs": "^7.0.0",
+    "zod": "^4.6.7"
+  },
+  "bundleDependencies": ["@modelcontextprotocol/sdk", "pngjs", "zod"],
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/pngjs": "^6.0.5",
+    "typescript": "^5.9.3"
+  }
+}

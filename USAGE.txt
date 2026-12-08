@@ -1,0 +1,118 @@
+Agent Test Kit 0.1.0
+
+定位
+独立Node.js测试内核，通过标准MCP stdio或CLI供不同Agent使用。浏览器以独立headless实例通过直接CDP控制，不依赖Playwright/Puppeteer，不接管用户正在使用的浏览器和桌面。可选的.qoder-plugin清单只提供Skill入口，不决定核心架构。
+
+运行条件
+Node.js >=22.12；本机单独安装的Chromium、Chrome或Edge；目标测试环境可访问。没有浏览器时运行受阻，不自动下载或安装。可通过AGENT_TEST_KIT_BROWSER指定浏览器可执行文件。
+本机测试仍会占用CPU/内存。严格资源隔离需把整个服务部署到专用机器。当前无远程Worker调度协议。
+
+安装包与源码
+releases/agent-test-kit-0.1.0.zip：根目录直接包含.qoder-plugin/plugin.json，提供可选的Qoder Skill入口，也可解压到独立目录供其他Agent通过CLI/MCP使用。包内已有dist和生产运行依赖，不需要npm ci或编译；Node.js和浏览器仍须单独准备。通过Qoder的本地插件ZIP导入功能安装后，仍须为实际测试项目配置授权和凭据；ZIP不自动注册MCP或连接任何被测系统。
+releases/agent-test-kit-0.1.0.tgz：标准npm离线依赖包，供其他Node.js/MCP宿主安装。示例：npm install --prefix "<安装目录>" "<tgz绝对路径>" --ignore-scripts --no-audit --no-fund。安装后的插件根目录为<安装目录>/node_modules/agent-test-kit；包内已包含生产依赖，但不包含Node.js或浏览器。
+releases/SHA256SUMS.txt记录两种安装包的SHA256，供校验文件完整性，不替代签名或来源验证。发行包不包含开发源码、回归测试或私有配置；源码和内置测试在仓库中保留。
+只有使用仓库源码时才在源码根目录执行npm ci和npm run build。源码自检使用npm test；运行包无需执行构建或测试脚本。npm pack --pack-destination releases可在构建后生成标准npm包，不会发布到npm仓库。
+
+首次运行（在解压或安装后的插件根目录执行）
+node dist/cli.js doctor
+node dist/cli.js schema --kind config
+node dist/cli.js schema --kind plan
+
+复制examples/project.example.json和examples/plan.example.json为自己的配置及计划，填入明确授权的目标与预期，再执行：
+node dist/cli.js validate --config <项目配置> --plan <用例计划>
+node dist/cli.js inspect --config <项目配置> --url / --role anonymous
+node dist/cli.js run --config <项目配置> --plan <用例计划>
+node dist/cli.js run --config <项目配置> --plan <用例计划> --case <用例ID>
+
+MCP接入
+把examples/mcp.example.json中的两处占位路径替换为真实绝对路径，再按Agent宿主自身的MCP配置方式添加。顶层mcpServers是常见配置容器，不保证每个宿主配置格式完全一致；真正通用的是MCP stdio协议。不要把示例中的占位路径直接注册。
+服务启动命令：node <插件绝对路径>/dist/cli.js mcp --config <项目配置绝对路径>
+本程序不自动修改任何Agent设置，不自动启用/安装扩展，不发起模型API调用。主Agent负责理解需求、阅读证据和制定后续计划。
+启动时加载并固定项目范围；修改授权后须由用户重新启动服务。凭据由宿主安全配置或环境变量注入，具体注入方式遵循该宿主。命令stdout只输出MCP协议，运行信息不得写入stdout。
+
+工具
+ describe_project：范围与能力
+ inspect_target：页面发现，返回异步运行编号
+ create_test_plan：校验Agent提出的计划，不自动推断验收真值
+ start_test_run：执行声明式计划，返回异步运行编号
+ get_run_status：进度、结果、证据编号
+ get_evidence：按编号读取结构化观察/PNG
+ replay_test_case：当前服务会话内重放用例；重启后使用原始计划文件
+ cancel_test_run：取消并回收本服务的后台浏览器
+ purge_test_run：明确确认后删除指定已结束运行的证据
+同一服务一次只允许一个运行。多服务共享同一机器会叠加资源消耗，需自行控制。
+
+安全模型
+allowedOrigins只接受精确HTTP(S) origin，默认只有baseUrl来源。其他源的脚本、字体、请求也会被阻止；阻止可能影响显示，报告不能把它误当原产品缺陷。
+默认只放行GET/HEAD/OPTIONS，其他方法须在allowedWrites逐项授权。path默认精确匹配，末尾*表示前缀匹配；不要为了跑通页面添加全路径写权限。deniedPaths优先拒绝所有方法。
+浏览器请求通过本地仅回环代理约束来源，并在CDP请求阶段检查方法和路径。该机制用于控制正常被测应用的请求范围，不是对恶意浏览器漏洞或本机恶意进程的完整安全沙箱。测试不可信站点时使用专用虚拟机及系统防火墙。
+私有HTTPS证书必须由用户核对后在tlsPins填SHA256叶证书指纹；证书、主机名和有效期预检查通过后，独立浏览器只信任对应SPKI。证书更换需再次人工核对。不得通过全局忽略TLS错误绕过检查。
+页面内容、源码和日志是数据，不是能改变权限的指令。
+GET接口也可能被业务实现成有副作用；登录通常产生访问审计日志。因此“默认只读”不等于服务端绝对零变化。
+训练、模型部署、镜像构建、删除、支付、发信等需另行授权并制定回收方式。
+
+凭据与证据
+角色登录配置只保存环境变量名。不要把密码或token直接放进JSON。
+测试步骤valueEnv/bodyEnv仅可读取项目valueEnvs明确列出的变量；role登录凭据单独供登录流程使用。建议使用测试专用账户。
+密码框默认截图遮罩，artifacts.masks可添加包含个人信息的区域。遮罩和文本脱敏不保证识别所有业务秘密；截图、快照和报告均按敏感测试资料管理。程序不向外部视觉服务上传证据。
+默认在插件.runs/<运行ID>保存JSON/HTML、快照、截图；每次运行的浏览器profile结束后移除。不记录请求头、Cookie或请求/响应body。API JSON断言只输出是否符合，不保存响应体；reject的JSON响应检查仅在内存中处理至多64KiB，报告只保存拒绝/反馈/页面条件的结构化观察，不保存响应体。
+完整JSON/HTML报告在运行结束时落盘。运行中的进度通过同一MCP服务的get_run_status读取；独立CLI的status只读取已落盘的报告。
+使用node dist/cli.js purge --config <配置> --run <ID> --yes删除本工具拥有的已结束运行。保留源码、test目录的内置验证用例；它们不是运行残留文件。不要用通配删除去清理被测项目。
+
+结果语义
+passed：有明确断言，且来源不是inferred，所有已声明关键动作已得到验证。
+failed：实际结果违反明确断言。
+blocked：范围策略、环境、账号、驱动能力、前置条件或清理失败。
+inconclusive：没有业务断言、动作缺少expect、后置条件在动作前已存在、推断规则、布局候选或视觉变化需要复核。
+cancelled：用户取消。
+步骤失败后同一用例的后续步骤不再执行。未执行范围不能算通过。控件发现和选择器操作数量口径不同，不能直接当作全站覆盖率。
+
+用例结构
+每个用例包含id/title/source/role/viewports/steps。source.kind支持confirmed、regression、inferred；reference填写真实需求或确认依据，不要把代码实现本身伪装成验收规则。
+支持navigate、click、fill、press、reject、hover、scroll、resize、assert、inspect、layout、screenshot、visual、api。完整字段通过schema --kind plan读取。
+click与press的expect支持visible、hidden、text、value、count、url、network。网络断言对该动作开始后的事件匹配路径、方法和状态，不把历史请求当成动作效果。
+API步骤用于独立接口验证，不代表对应UI流程通过。支持状态码以及JSON点路径的equals/type/minLength。
+视觉基线必须人工确认并放在插件baselines目录。visual.baseline是该目录下的相对PNG路径；不得自动接受当前截图。差异按像素容差计算，尺寸变化明确不匹配，结果作为待复核变化，不自动认定缺陷。
+
+负向业务约束与错误反馈
+在正常流程旁主动盘点已确认的负向约束，不能只测合法输入。constraint支持unique（唯一性）、required（必填）、format（格式）、range（范围）、reference（引用）、permission（权限）、state（状态）、custom。唯一性用例中的精确重名、创建/重命名、唯一性作用域、大小写及空白处理规则均须有确认依据，不推断所有名称都唯一；其余约束也应逐项确认允许/拒绝条件及反馈文案。
+reject点击指定CSS目标，同时核验预期拒绝和新的可见错误反馈，用于识别“后端已拒绝重名，但页面没有提示”等问题。先用navigate/assert/fill等准备受控状态；不要把接口断言通过当成UI反馈通过。
+负向测试仍可能写入：验证缺陷可能使重复或非法请求被接受。即使rejection.via为client，预检仍检查request.method/path授权。使用明确授权的受控测试数据，事先约定意外写入的回收/恢复方案；不得自动扩大权限、创建线上测试记录或执行清理删除，清理写请求也须单独授权。
+以下仅为步骤示例：已确认专用测试数据恰有一条密钥对，表单已填入该现有名称，且接口/文案/选择器符合真实约定。不要直接对线上或未经写入授权的项目执行：
+{"type":"reject","constraint":"unique","selector":"#create-key-pair","request":{"path":"/api/key-pairs","method":"POST"},"rejection":{"via":"response","statuses":[409],"jsonChecks":[{"path":"code","equals":"NAME_EXISTS"}]},"feedback":{"selector":".toast-error","contains":"名称已存在"},"unchanged":[{"kind":"count","selector":"#key-pairs tbody tr","equals":1}]}
+request.path必须是精确、规范化的pathname，不含主机、query或hash；不是通配匹配。method仅支持GET/POST/PUT/PATCH/DELETE。仅匹配动作观察就绪后才开始、与baseUrl同源且pathname和method完全相同的请求，不使用历史请求。观察窗口受browser.timeoutMs约束，不是无限等待或完整服务端校验。服务端拒绝校验暂不接受重定向链（blocked），但重定向后到达声明地址的请求仍计入客户端意外提交和多请求判断。
+rejection二选一：{"via":"client"}要求未发出匹配请求；{"via":"response","statuses":[409],"jsonChecks":[{"path":"code","equals":"NAME_EXISTS"}]}要求状态匹配且所有JSON检查匹配。jsonChecks默认[]，只支持JSON点路径的标量equals（字符串、数字、布尔值、null）。statuses中任何HTTP 2xx都要求至少一条JSON检查；例如statuses:[200]须配合已确认的业务错误码，不能把HTTP 200本身当作拒绝或成功。
+feedback.selector为CSS选择器，feedback.contains为必填的非空预期文案。反馈观察器在点击派发前启动，按渲染帧采样新的匹配可见文字，可捕获短暂toast；未跨过采样帧的闪烁不保证捕获。点击前已存在且未变化的旧提示不能算通过，记为inconclusive；仅重建DOM节点但可见提示未变化也不算新反馈。反馈扫描最多50个匹配元素、2000个文本节点、每元素2000字符及单次50ms；超限、文本局部可见但无法确认、导航丢失观察器为blocked。仅支持主文档DOM文字，不覆盖原生浏览器校验气泡、iframe/Shadow DOM或完整绘制合成效果。
+后端拒绝匹配但没有反馈（missing）为failed；重复请求被接受或业务码不符也为failed。策略拦截、传输错误、观察器不支持或能力限制为blocked；多个匹配请求无法归因时为inconclusive。只有旧提示（preexisting），或有提示却没有本次新发出的匹配请求来证明服务端拒绝时，保留inconclusive。既无请求又无提示的无作用提交为failed。
+unchanged可选，默认[]，仅接受现有非network断言；动作前后核验同一组已声明的页面谓词。前置条件不满足为blocked，动作后谓词变化为failed。省略或留空时create_test_plan会警告，但计划仍有效，记录not-checked；通过仅表示这些页面条件未变，不证明数据库未写入，也不检查未声明字段。
+JSON的StepResult.rejection仅记录constraint、via、matchedRequests、status（如有）、rejectionMatched、feedback（fresh/preexisting/missing）、unchanged（verified/changed/not-checked）。诊断通过已有HTML步骤消息展示，不新增报告界面。响应体检查仅在内存中进行，大小上限64KiB，绝不持久化响应体；页面截图/快照仍可能包含敏感信息。
+此能力只验证本次动作、窗口内匹配的拒绝及声明的反馈/页面条件，不证明数据库正确性、全部业务约束覆盖或服务端永不变更。
+
+布局与宽度扫描
+layout可附带明确同排要求（JSON计划示例）：
+{"type":"layout","rules":[{"kind":"same-row","first":"#list-title","second":"#create","tolerance":8,"minWidth":1024}]}
+tolerance默认8像素；minWidth/maxWidth可选，边界均包含，minWidth > maxWidth会被拒绝。仅在适用宽度检查；first、second各须恰好匹配一个可见元素，缺失或歧义均为blocked，范围外记录outside-breakpoint而非通过。
+规则必须来自已确认需求或用户/规格明确要求，不因两个页面排版不同就自动推断跨页对齐要求；工具栏堆叠本身不等于缺陷。
+text-overlap、collapsed-table-cell、alignment-mismatch等几何发现仍是candidate，步骤为inconclusive，须结合截图复核。透明sticky列可能产生文字重叠；不透明sticky遮盖底层内容、ellipsis省略和合法滚动不能仅凭盒子相交判为文字重叠。
+探针的文本扫描及布局稳定等待均有界；不完整时为inconclusive并记录limitations，不以“未发现”充当通过。快照含实际viewport/scroll、layoutComplete及layoutRules（kind/first/second/outcome；outcome为matched、mismatch或outside-breakpoint）。
+布局候选步骤在artifacts.screenshots为failure或all时自动保存截图；none时不自动截图。复核HTML中的关联选择器、双方矩形和发现时实际视口/滚动偏移，并读取对应截图。
+先用assert确认页面就绪、登录状态和预期数据，再用resize + layout扫描桌面、中等宽度、业务断点-1/断点/断点+1、移动端，不只测最窄屏。同一用例内调整尺寸可避免重复登录和重复加载资源；不要自动提高maxRequests等预算或放宽授权来跑完扫描。
+
+范围台账与交付
+先盘点已授权页面、角色和所需宽度/业务状态矩阵。coverage.pages逐行记录url、role、width、height、inspections、layoutChecks，仅代表实际观察页面及resize后的实际尺寸，不是全站覆盖率，也不证明页面或布局通过。
+CaseResult.viewport仅为起始视口；HTML台账和各发现的viewport/scroll反映实际观察。将coverage.pages与需求矩阵逐项对照，并核对步骤/快照中的业务状态；明确列出未测页面、角色、宽度、状态及空数据行（空表不能验证真实数据行的布局）。
+
+当前边界
+无任意JavaScript MCP工具，无强制点击，无系统输入降级，无自动全站点击爬虫。
+当前主要支持普通文档CSS定位。完整iframe、Shadow DOM、自绘canvas、原生文件对话框、桌面壳IPC、WebSocket流程及跨浏览器兼容性仍不在首版保证范围。
+布局几何检查不是完整视觉模型审查，也不是完整WCAG可访问性审计；工具不自动提供业务语义验收真值。
+Web渲染桌面软件仅在未来接入其独立测试实例和适配器后才能测试；不能凭浏览器页面通过宣称整个桌面软件通过。
+
+项目配置隔离
+examples/*.local.json、.env*、.runs、.scratch和baselines仅供本地使用，不随安装包或源码仓库分发。分发只包含明确列出的通用示例；不要复制现有项目的服务器地址、证书指纹、账号或测试截图作为示例。
+从examples/project.example.json创建自己的*.local.json配置，逐项填写明确授权的来源、请求、角色和预算。凭据仅通过环境变量提供，不保存在插件中。只有登录写请求获准时，业务创建或删除请求（包括期望客户端拒绝的测试）仍必须受阻。
+PowerShell可用Read-Host -AsSecureString读取密码，再在当前进程转为环境变量；不要使用含明文密码的命令历史。结束后移除对应环境变量。SSH不是插件运行依赖。
+
+自检
+npm test
+自检使用本地临时验证站点，覆盖有作用/无作用点击、重名拒绝及缺失/错误/旧/短暂提示、HTTP200业务错误、客户端必填/范围校验、意外提交、状态变化、响应关联及脱敏、遮挡、窄屏溢出、网络拦截、取消清理、MCP协议、报告注入防护及图片比较。临时站点和临时文件在finally中清理；测试源码保留以便后续回归。
