@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { configSchema, planSchema } from '../dist/contracts.js';
@@ -141,6 +141,30 @@ test('reject preflight enforces the declared request policy for both response an
   } finally {
     try { await engine.close(); }
     finally { await rm(temporary, { recursive: true, force: true }); }
+  }
+});
+
+test('failed startup preserves unverified browser profiles and reports cleanup as blocked', async t => {
+  const temporary = await mkdtemp(path.join(tmpdir(), 'atk-startup-cleanup-'));
+  let marker;
+  t.mock.method(Browser, 'launch', async ({ runDir }) => {
+    const profile = path.join(runDir, 'browser-profile-owned');
+    await mkdir(profile);
+    marker = path.join(profile, 'ownership-fixture');
+    await writeFile(marker, 'unverified cleanup');
+    throw new Error('The owned browser process could not be terminated');
+  });
+  const engine = new TestEngine(configSchema.parse({ version: 1, name: 'startup-cleanup', baseUrl: 'http://127.0.0.1:1' }), temporary);
+  try {
+    const job = engine.start(rejectionPlan({ type: 'navigate', url: '/' }));
+    const report = await engine.wait(job.id);
+    assert.equal(report.outcome, 'blocked');
+    assert.deepEqual(report.cleanup, { browserClosed: false, temporaryProfilesRemoved: false });
+    assert.equal(await readFile(marker, 'utf8'), 'unverified cleanup');
+    assert.ok(report.limitations.some(message => /startup cleanup/i.test(message)));
+  } finally {
+    await engine.close();
+    await rm(temporary, { recursive: true, force: true });
   }
 });
 

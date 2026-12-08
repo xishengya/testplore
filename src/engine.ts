@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile, rm, realpath } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile, rm, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -264,7 +264,10 @@ export class TestEngine {
       if (browser) {
         try { await browser.close(); report.cleanup.browserClosed = true; }
         catch { report.cleanup.browserClosed = false; report.limitations.push('Browser cleanup failed; review owned processes before removing profile files.'); }
-      } else report.cleanup.browserClosed = true;
+      } else {
+        report.cleanup.browserClosed = await readdir(profiles).then(entries => entries.length === 0, () => false);
+        if (!report.cleanup.browserClosed) report.limitations.push('Browser startup cleanup could not be verified; review owned processes before removing profile files.');
+      }
       await proxy?.close();
       if (proxy?.blocked.length) report.limitations.push(...proxy.blocked.map(entry => `Network scope blocked: ${entry}`));
       if (report.cleanup.browserClosed) {

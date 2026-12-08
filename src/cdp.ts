@@ -16,7 +16,6 @@ export class CdpConnection {
   private readonly listeners = new Map<string, Set<Listener>>();
   private readonly disconnectListeners = new Set<() => void>();
   private ended = false;
-  private removeAbort?: () => void;
 
   private constructor(private readonly socket: WebSocket, private readonly timeoutMs: number) {
     socket.addEventListener('message', event => this.receive(event.data));
@@ -60,10 +59,12 @@ export class CdpConnection {
       signal?.addEventListener('abort', abort, { once: true });
       if (signal?.aborted) abort();
     });
-    const abort = (): void => connection.close(new TestError('cancelled', 'Browser operation cancelled'));
-    signal?.addEventListener('abort', abort, { once: true });
-    connection.removeAbort = () => signal?.removeEventListener('abort', abort);
-    if (signal?.aborted) { abort(); throw new TestError('cancelled', 'Browser operation cancelled'); }
+    if (signal?.aborted) {
+      const reason = new TestError('cancelled', 'Browser operation cancelled');
+      connection.close(reason);
+      throw reason;
+    }
+    // After connection, the browser owns cancellation so Browser.close can precede disconnection.
     return connection;
   }
 
@@ -111,7 +112,6 @@ export class CdpConnection {
   private finish(reason: TestError): void {
     if (this.ended) return;
     this.ended = true;
-    this.removeAbort?.();
     for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(reason); }
     this.pending.clear();
     this.listeners.clear();

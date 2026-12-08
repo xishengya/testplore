@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { configSchema } from '../dist/contracts.js';
 import { TestEngine } from '../dist/engine.js';
 import { BrowserPage, findBrowser } from '../dist/browser.js';
+import { CdpConnection } from '../dist/cdp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
@@ -214,6 +215,50 @@ async function fixture() {
 }
 const source = { kind: 'confirmed', reference: 'Explicit expectations in the owned verification fixture' };
 const single = (id, steps) => ({ version: 1, title: id, cases: [{ id, title: id, source, viewports: ['desktop'], steps }] });
+
+test('active cancellation requests browser shutdown before disconnecting CDP', { timeout: 60000 }, async t => {
+  assert.ok(await findBrowser(), 'Install Chromium or Edge before running browser verification');
+  await mkdir(root, { recursive: true });
+  const temporary = await mkdtemp(path.join(root, 'cancel-verification-'));
+  const site = await fixture();
+  const engine = new TestEngine(configSchema.parse({ version: 1, name: 'cancel-fixture', baseUrl: site.url, browser: { timeoutMs: 1800 }, allowedWrites: [{ method: 'POST', path: negativeEndpoint }], viewports: [{ name: 'desktop', width: 1000, height: 800 }], artifacts: { screenshots: 'none' } }), path.join(temporary, 'runs'));
+  const events = [];
+  const send = CdpConnection.prototype.send, close = CdpConnection.prototype.close;
+  t.mock.method(CdpConnection.prototype, 'send', function (method, ...args) {
+    if (method === 'Browser.close') events.push({ kind: 'shutdown', disconnected: this.closed });
+    return send.call(this, method, ...args);
+  });
+  t.mock.method(CdpConnection.prototype, 'close', function (...args) {
+    events.push({ kind: 'disconnect' });
+    return close.apply(this, args);
+  });
+  try {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      events.length = 0;
+      let markStarted;
+      const started = new Promise(resolve => { markStarted = resolve; });
+      const listen = req => { if (new URL(req.url, site.url).pathname === negativeEndpoint && req.method === 'POST') markStarted(); };
+      site.server.on('request', listen);
+      try {
+        const job = engine.start(negativePlan(`cancel-order-${attempt}`, 'transport'));
+        const done = engine.wait(job.id);
+        await Promise.race([started, done.then(report => { throw new Error(`Run ended before submission: ${report.outcome}`); })]);
+        engine.cancel(job.id);
+        const report = await done;
+        assert.deepEqual(events[0], { kind: 'shutdown', disconnected: false }, JSON.stringify(events));
+        assert.equal(events.filter(event => event.kind === 'shutdown').length, 1);
+        assert.equal(report.outcome, 'cancelled', JSON.stringify(report));
+        assert.deepEqual(report.cleanup, { browserClosed: true, temporaryProfilesRemoved: true });
+        assert.equal((await readdir(path.join(temporary, 'runs', job.id))).includes('profiles'), false);
+      } finally { site.server.off('request', listen); }
+    }
+  } finally {
+    await engine.close();
+    site.server.closeAllConnections();
+    await new Promise(resolve => site.server.close(resolve));
+    await rm(temporary, { recursive: true, force: true });
+  }
+});
 
 // More owned regression cases need suite time, not larger engine or observation budgets.
 test('background browser detects working, inert, covered, narrow and scope-blocked behavior', { timeout: 600000 }, async t => {

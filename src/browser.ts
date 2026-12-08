@@ -182,6 +182,7 @@ export class Browser {
         process.removeListener('SIGTERM', abort);
       };
       browser.unsubscribe.push(cdp.onDisconnect(stopped));
+      if (options.signal?.aborted) throw cancelled();
       await browser.initialize();
       if (options.signal?.aborted) throw cancelled();
       return browser;
