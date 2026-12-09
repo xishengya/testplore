@@ -2,18 +2,19 @@
 
 供不同 Agent 使用的后台 Web 测试工具，通过 **MCP stdio 或 CLI** 接入，以独立 headless Chromium 进程和直接 CDP 执行测试。不依赖特定 Agent 宿主、Playwright 或 Puppeteer。
 
-**当前版本：0.1.1** · **Node.js：>= 22.12.0** · **浏览器：另行安装 Chrome、Edge 或 Chromium**
+**当前版本：0.1.2** · **Node.js：>= 22.12.0** · **浏览器：另行安装 Chrome、Edge 或 Chromium**
 
-[下载发行版](https://github.com/xishengya/testplore/releases/tag/v0.1.1) · [完整使用说明](USAGE.txt) · [项目配置示例](examples/project.example.json) · [测试计划示例](examples/plan.example.json) · [MCP 配置示例](examples/mcp.example.json)
+[下载发行版](https://github.com/xishengya/testplore/releases/tag/v0.1.2) · [完整使用说明](USAGE.txt) · [项目配置示例](examples/project.example.json) · [测试计划示例](examples/plan.example.json) · [MCP 配置示例](examples/mcp.example.json)
 
 > 只测试明确授权的目标。默认限制为只读请求，但 GET 和登录仍可能产生服务端副作用。负向测试也可能被错误接受并写入，不能因为“预期失败”而跳过写入授权。
 
 ## 能做什么
 
 - **后台交互测试**：导航、点击、填表、按键、悬停、滚动和调整视口；不接管用户的浏览器、鼠标或键盘。
-- **明确的结果断言**：可见性、文字、值、数量、URL、动作后的网络事件，以及独立 API 状态码和 JSON 检查。接口通过不代表 UI 流程通过。
+- **明确的结果断言**：可见性、文字、必显字段非空、交互属性、操作在当前视口内、值、数量、URL、动作后的网络事件，以及独立 API 状态码和 JSON 检查。接口通过不代表 UI 流程通过。
+- **异步终态与链接**：用有界 `wait` 检查同一任务的完成/失败状态，超出观察窗口默认待确认；用 `link` 检查指定锚点目标的新主文档 HTTP 状态，保持来源限制，不把地址变化或请求已接受当作业务完成。
 - **负向业务约束**：对已确认的重名、必填、格式、范围、引用、权限和状态规则，联合核验拒绝与新的可见错误反馈，区分缺失提示、旧提示、错误放行和请求受阻。
-- **响应式布局检查**：多视口、宽度扫描、明确的同排规则，以及溢出和文字重叠等候选发现；几何候选和像素变化仍需复核。
+- **响应式布局检查**：多视口、宽度扫描、明确的同排/不重叠规则，以及溢出、文字重叠和表格操作被横向裁切等候选发现；合法滚动不自动判错，几何候选和像素变化仍需复核。
 - **可追溯证据**：JSON/HTML 报告、页面快照、PNG 截图、运行状态、用例重放，以及需要明确确认的证据清理。
 - **可控的测试范围**：精确来源、逐项写请求授权、拒绝路径、角色、预算和 TLS 证书指纹约束。
 
@@ -25,8 +26,8 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `testplore-0.1.1.zip` | 解压后直接通过 CLI/MCP 运行 |
-| `testplore-0.1.1.tgz` | 通过 npm 安装到指定目录，供 Node.js/MCP 宿主使用 |
+| `testplore-0.1.2.zip` | 解压后直接通过 CLI/MCP 运行 |
+| `testplore-0.1.2.tgz` | 通过 npm 安装到指定目录，供 Node.js/MCP 宿主使用 |
 | `SHA256SUMS.txt` | 两种安装包的 SHA-256 完整性校验值 |
 
 两种安装包均包含编译后的 `dist`、生产依赖、通用示例、Skill 和说明文档；不包含本项目开发源码、回归测试、私有项目配置、凭据、视觉基线或测试证据。**不需要再运行 `npm ci` 或构建**，但 Node.js 和浏览器必须单独准备。此版本不发布到 npm 公共注册表。
@@ -37,8 +38,8 @@
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\testplore-0.1.1.zip -Algorithm SHA256
-Get-FileHash .\testplore-0.1.1.tgz -Algorithm SHA256
+Get-FileHash .\testplore-0.1.2.zip -Algorithm SHA256
+Get-FileHash .\testplore-0.1.2.tgz -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 

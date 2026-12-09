@@ -39,12 +39,24 @@ description: 使用 testplore 对已授权 Web 系统执行不占用用户桌面
 - 尽可能声明 `unchanged`（已有非network页面断言，默认[]），对动作前后核验相同的已声明谓词。前置不符为 `blocked`，动作后改变为 `failed`。省略/留空会产生计划警告，但不使计划无效；结果为 `not-checked`，不得宣称页面状态未变。即使检查通过，也不证明数据库未写入。
 - 读取JSON `StepResult.rejection` 的 `constraint` / `via` / `matchedRequests` / `status`（如有）/ `rejectionMatched` / `feedback`（fresh/preexisting/missing）/ `unchanged`（verified/changed/not-checked），并复核已有HTML步骤消息中的诊断，不期待新增报告界面。响应体检查仅在内存中处理至多64KiB，绝不持久化响应体；截图/快照仍按敏感证据管理。只报告本次声明条件和观察窗口的结果，不宣称所有业务约束或服务端数据正确。
 
+## 功能矩阵与漏检复核
+
+- 修改插件前用当前版本复现，分别记录真实站点、受控模拟、截图可见、自动判定与未执行；模拟服务的时区错误不证明真实后端已复现。缺账号、权限或数据时标为受阻，不把源码推断、既有错误文案或本地通过冒充线上实测。
+- 对每个创建/编辑表单列出必填与可选字段、开关、选择器及组合分支。日期须覆盖不设置/设置、过去/当前边界/未来、清空重填及已确认的时区含义；不要仅提交默认表单，也不要把日期输入无时区直接认定为错误，须核验前后端转换契约。合法输入确认持久化与业务结果，非法输入使用 `reject`；负向动作同样需要写授权。原生 `date`/`datetime-local` 仍不能用 `fill`，可用可观察的日历 DOM 交互；不支持时保持 `blocked`，不以脚本赋值/API代替UI通过。
+- 对列表、排行榜、详情和统计卡片，不只断言行数或容器可见。用 `nonempty` 检查已确认必显字段的全部匹配元素，例如 `{"type":"assert","expect":{"kind":"nonempty","selector":"#ranking tbody .username","minCount":1,"rejectTexts":["—"]}}`。空集合不能通过，隐藏文本不计；空值占位符必须有业务依据。该断言只证明DOM文本可见且非空，不证明与接口数据一致。
+- 对共享交互按分类逐一检查打开按钮、收起/展开、面板角色与位置、宽窄屏及键盘操作。用户已确认统一行为时复用同一套断言，不只检查某个面板出现；例如打开后分别断言按钮 `attribute/aria-expanded=true`、面板 `attribute/role=complementary` 和 `in-viewport`。role相同不代表动画、方向、大小或视觉完全一致，未声明部分仍须截图复核，不修改被测应用来配合测试。
+- 宽表格必须有真实或受控长名称数据；分别检查中等、桌面和更宽视口及首末操作。`table-action-overflow` 只提示当前可见行的操作被横向裁切；合法横滚不自动判错。对已确认无需横滚即可操作的要求，在点击之前声明 `in-viewport`，此断言不自动滚动且检查祖先裁切与有界遮挡，不能把自动滚动后点击成功当作初始布局合格。
+- 对训练、导入、导出、部署、构建等异步工作，区分请求已接受、排队、运行、成功、失败和取消。使用同一任务标识的终态 `wait`，必要时再检查结果产物；不要把“等待启动”或HTTP 200当最终结果。已有任务只读观察不授权新建任务。`timeoutOutcome` 默认 `inconclusive`；只有有明确完成时限才能设 `failed`，短暂观察不能证明任务永远卡住，不自动扩充预算或启动GPU任务。
+- 对模型、文档、帮助等链接逐个使用已观察的选择器检查目标。`link` 在当前测试页导航真实地址并核验新主文档状态，不是链接点击处理器、弹窗或下载测试；仍受精确来源/重定向授权限制。HTTP 200后再检查目标正文，防止登录跳转或软404；跨源未授权时记受阻，不自动增加来源或抓取整站。
+- 交付逐项列出功能×角色×可选分支×宽度×数据状态×终态矩阵，保留每一项的依据、计划、结果和未测原因；只覆盖首页、默认输入、空列表或提交成功不能宣称完整覆盖。
+
 ## 布局规则与复核
 
 - 只为已确认的需求声明布局规则；跨页面对齐要求须由用户或规格给出，不因页面不同自动推断，不能把所有堆叠工具栏都判为缺陷。例如：
   ```json
   {"type":"layout","rules":[{"kind":"same-row","first":"#list-title","second":"#create","tolerance":8,"minWidth":1024}]}
   ```
+- 对明确不能相互覆盖的标题/按钮等元素，可用相同字段的 `kind:non-overlap`；双轴矩形交集都超过容差时记录 `declared-overlap` 候选。合法叠层不能套用这条规则。
 - `tolerance` 默认8像素；可选 `minWidth` / `maxWidth` 均含边界，反向区间会被拒绝。适用时两个选择器各须恰好匹配一个可见元素，缺失或歧义为 `blocked`；范围外记 `outside-breakpoint`，不可算作通过该规则。
 - 将 `text-overlap`、`collapsed-table-cell`、`alignment-mismatch` 等几何发现保留为候选 / `inconclusive`，必须复核截图。不透明 sticky 遮盖底层内容、ellipsis 省略和合法滚动不能仅凭盒子相交判为文字重叠；透明 sticky 文字相交也须复核。
 - 检查快照的实际 `viewport` / `scroll`、`layoutComplete`、`layoutRules`（`kind` / `first` / `second` / `outcome`；结果为 `matched` / `mismatch` / `outside-breakpoint`）。文本扫描和布局稳定等待均有界，不完整时保留 `inconclusive` 与 `limitations`，不要把扫描无发现当成通过。

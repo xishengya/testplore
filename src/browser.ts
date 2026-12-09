@@ -4,7 +4,7 @@ import { constants, rmSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { CdpConnection, type CdpParams } from './cdp.js';
-import { TestError, layoutRuleSchema, type LayoutRule, type Assertion, type NetworkEntry, type Snapshot, type Viewport, type RejectionStep, type RejectionObservation, type Outcome } from './contracts.js';
+import { TestError, layoutRuleSchema, type LayoutRule, type Assertion, type NetworkEntry, type Snapshot, type Viewport, type RejectionStep, type RejectionObservation, type Outcome, type Step } from './contracts.js';
 import { apiProbe, pageProbe, type ApiProbeInput, type ProbeInput, type ProbeResult, type FeedbackObservation } from './page-probe.js';
 
 export interface LaunchOptions {
@@ -338,6 +338,7 @@ export class BrowserPage {
   private stopped = false;
   private closing?: Promise<void>;
   private navigationFailure?: TestError;
+  private documentResponse?: { loaderId: string; status: number };
   private viewport = { width: 1440, height: 900 };
 
   /** @internal Constructed only by the owning Browser's paused-target handler. */
@@ -350,6 +351,7 @@ export class BrowserPage {
     this.listen('Network.responseReceived', params => {
       const previous = this.requests.get(String(params.requestId));
       const response = params.response as { status?: number };
+      if (params.type === 'Document' && params.frameId === this.frameId && typeof params.loaderId === 'string' && typeof response?.status === 'number') this.documentResponse = { loaderId: params.loaderId, status: response.status };
       if (previous && typeof response?.status === 'number') this.append({ ...previous, at: new Date().toISOString(), status: response.status });
     });
     this.listen('Network.requestWillBeSent', params => {
@@ -478,7 +480,7 @@ export class BrowserPage {
     }
   }
 
-  async goto(url: string): Promise<void> {
+  async goto(url: string): Promise<number | undefined> {
     this.ensureOpen();
     const decision = this.owner.authorize(url, 'GET', false);
     if (!decision.allowed) { this.recordBlocked(`navigation-${randomUUID()}`, url, 'GET', decision.reason ?? 'Navigation denied'); throw new TestError('blocked', decision.reason ?? 'Navigation denied'); }
@@ -495,6 +497,15 @@ export class BrowserPage {
       if (Date.now() >= deadline) throw new TestError('failed', 'Navigation did not finish before the timeout');
       await pause(Math.min(40, deadline - Date.now()), this.owner.options.signal);
     }
+    return this.documentResponse?.loaderId === result.loaderId ? this.documentResponse.status : undefined;
+  }
+
+  async followLink(selector: string, expectedStatus: number): Promise<void> {
+    const url = await this.probe<string>({ op: 'link', selector });
+    this.documentResponse = undefined;
+    const status = await this.goto(url);
+    if (status === undefined) throw new TestError('blocked', 'No fresh main-document response established the link status');
+    if (status !== expectedStatus) throw new TestError(status === 401 || status === 403 ? 'blocked' : 'failed', `Link expected HTTP ${expectedStatus}, observed HTTP ${status}`);
   }
 
   private action(selector: string, focus = false, editable = false): Promise<{ x: number; y: number; password?: boolean }> { return this.probe({ op: 'action', selector, focus, editable }); }
@@ -571,6 +582,33 @@ export class BrowserPage {
       });
     }
     return this.probe<boolean>({ op: 'check', assertion });
+  }
+
+  async waitForState(step: Extract<Step, { type: 'wait' }>): Promise<{ outcome: Outcome; message: string }> {
+    const deadline = Date.now() + step.timeoutMs, since = this.network.length;
+    const check = (assertion: Assertion) => this.probe<boolean>({ op: 'check', assertion }, Math.max(1, Math.min(this.owner.options.timeoutMs, deadline - Date.now())));
+    const blocked = () => this.network.slice(since).some(entry => entry.blocked);
+    const obstruction = { outcome: 'blocked' as const, message: 'Network policy blocked a request during terminal observation; completion cannot be judged' };
+    do {
+      this.ensureOpen();
+      if (blocked()) return obstruction;
+      const failed = step.failure && await check(step.failure);
+      if (blocked()) return obstruction;
+      if (failed) return { outcome: 'failed', message: 'Declared failure state observed before completion' };
+      const completed = Date.now() < deadline && await check(step.expect);
+      if (blocked()) return obstruction;
+      if (completed) {
+        const finalFailure = step.failure && await check(step.failure);
+        if (blocked()) return obstruction;
+        if (finalFailure) return { outcome: 'failed', message: 'Declared failure state observed with completion' };
+        return { outcome: 'passed', message: 'Declared terminal page state observed; job submission alone is not completion' };
+      }
+      if (Date.now() >= deadline) break;
+      await pause(Math.min(step.intervalMs, deadline - Date.now()), this.owner.options.signal);
+    } while (Date.now() < deadline);
+    this.ensureOpen();
+    if (blocked()) return obstruction;
+    return { outcome: step.timeoutOutcome, message: step.timeoutOutcome === 'failed' ? 'Declared terminal state missed the explicitly configured completion deadline' : 'Terminal state not observed within the observation window; completion remains unverified' };
   }
 
   async waitFor(assertion: Assertion, since = 0): Promise<void> {

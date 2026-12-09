@@ -4,6 +4,9 @@ export const assertionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('visible'), selector: z.string().min(1) }),
   z.object({ kind: z.literal('hidden'), selector: z.string().min(1) }),
   z.object({ kind: z.literal('text'), selector: z.string().min(1), contains: z.string().min(1) }),
+  z.object({ kind: z.literal('nonempty'), selector: z.string().min(1), minCount: z.number().int().min(1).max(500).default(1), rejectTexts: z.array(z.string().trim().min(1).max(200)).max(30).default([]) }).strict(),
+  z.object({ kind: z.literal('attribute'), selector: z.string().min(1), name: z.enum(['role', 'aria-expanded', 'aria-modal', 'aria-controls', 'data-state']), equals: z.string().max(200) }).strict(),
+  z.object({ kind: z.literal('in-viewport'), selector: z.string().min(1), tolerance: z.number().min(0).max(10).default(1) }).strict(),
   z.object({ kind: z.literal('value'), selector: z.string().min(1), equals: z.string() }),
   z.object({ kind: z.literal('count'), selector: z.string().min(1), equals: z.number().int().nonnegative() }),
   z.object({ kind: z.literal('url'), includes: z.string().min(1) }),
@@ -12,7 +15,7 @@ export const assertionSchema = z.discriminatedUnion('kind', [
 export type Assertion = z.infer<typeof assertionSchema>;
 
 export const layoutRuleSchema = z.object({
-  kind: z.literal('same-row'),
+  kind: z.enum(['same-row', 'non-overlap']),
   first: z.string().min(1),
   second: z.string().min(1),
   tolerance: z.number().min(0).max(100).default(8),
@@ -64,6 +67,8 @@ export const stepSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('scroll'), selector: z.string().optional(), deltaY: z.number().min(-10000).max(10000) }),
   z.object({ type: z.literal('resize'), width: z.number().int().min(240).max(3840), height: z.number().int().min(240).max(2160) }),
   z.object({ type: z.literal('assert'), expect: assertionSchema }),
+  z.object({ type: z.literal('wait'), expect: assertionSchema.refine(value => value.kind !== 'network', 'Terminal waits require a page-state assertion'), failure: assertionSchema.refine(value => value.kind !== 'network', 'Failure states require a page-state assertion').optional(), timeoutMs: z.number().int().min(100).max(300000), intervalMs: z.number().int().min(100).max(5000).default(500), timeoutOutcome: z.enum(['failed', 'inconclusive']).default('inconclusive') }).strict(),
+  z.object({ type: z.literal('link'), selector: z.string().min(1), expectedStatus: z.number().int().min(200).max(599) }).strict(),
   z.object({ type: z.literal('inspect') }),
   z.object({ type: z.literal('layout'), rules: z.array(layoutRuleSchema).max(30).optional() }).strict(),
   z.object({ type: z.literal('screenshot'), name: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).default('page') }),
@@ -129,7 +134,7 @@ export type Outcome = 'passed' | 'failed' | 'blocked' | 'inconclusive' | 'skippe
 export interface Rect { x: number; y: number; width: number; height: number }
 export interface Control { selector: string; tag: string; role: string; name: string; disabled: boolean; visible: boolean; inputType?: string; href?: string; rect: Rect }
 export interface LayoutFinding { kind: string; severity: 'candidate' | 'error'; selector: string; message: string; rect?: Rect; relatedSelector?: string; relatedRect?: Rect; viewport?: { width: number; height: number }; scroll?: { x: number; y: number } }
-export interface LayoutRuleResult { kind: 'same-row'; first: string; second: string; outcome: 'matched' | 'mismatch' | 'outside-breakpoint' }
+export interface LayoutRuleResult { kind: 'same-row' | 'non-overlap'; first: string; second: string; outcome: 'matched' | 'mismatch' | 'outside-breakpoint' }
 export interface Snapshot { url: string; title: string; text: string; controls: Control[]; links: string[]; findings: LayoutFinding[]; limitations: string[]; viewport: { width: number; height: number }; scroll: { x: number; y: number }; layoutComplete: boolean; layoutRules: LayoutRuleResult[] }
 export interface PageCoverage { url: string; role: string; width: number; height: number; inspections: number; layoutChecks: number }
 export interface NetworkEntry { id: string; url: string; method: string; at: string; status?: number; error?: string; blocked?: boolean }

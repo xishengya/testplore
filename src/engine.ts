@@ -56,6 +56,7 @@ export class TestEngine {
       steps += names.length * test.steps.length;
       for (const step of test.steps) {
         if (step.type === 'navigate') this.policy.resolve(step.url);
+        if (step.type === 'wait' && step.timeoutMs > this.config.limits.runTimeoutMs) throw new TestError('blocked', 'Terminal wait exceeds the authorized run time budget');
         if (step.type === 'api') {
           const decision = this.policy.check(new URL(step.path, this.config.baseUrl).href, step.method);
           if (!decision.allowed) throw new TestError('blocked', `Case ${test.id}: ${decision.reason}`);
@@ -307,6 +308,14 @@ export class TestEngine {
         return { ...result, assertions: result.outcome === 'passed' ? 1 : 0, unverified: result.outcome === 'inconclusive' ? 1 : 0 };
       }
       case 'assert': await page.waitFor(step.expect); return verified;
+      case 'wait': {
+        const result = await page.waitForState(step);
+        return { ...result, assertions: result.outcome === 'passed' ? 1 : 0, unverified: result.outcome === 'inconclusive' ? 1 : 0 };
+      }
+      case 'link': {
+        await page.followLink(step.selector, step.expectedStatus);
+        return { ...verified, message: `Declared link destination returned HTTP ${step.expectedStatus}; destination navigation does not verify the anchor click handler or soft-404 content` };
+      }
       case 'hover': await page.hover(step.selector); return operation;
       case 'scroll': await page.scroll(step.deltaY, step.selector); return operation;
       case 'resize': await page.resize(step.width, step.height); return operation;

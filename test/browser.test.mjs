@@ -708,6 +708,20 @@ test('background browser detects working, inert, covered, narrow and scope-block
         const described = JSON.parse(description.content[0].text);
         assert.equal(described.name, 'fixture');
         assert.ok(described.stepKinds.includes('reject'));
+        for (const kind of ['wait', 'link']) assert.ok(described.stepKinds.includes(kind));
+        for (const kind of ['nonempty', 'attribute', 'in-viewport']) assert.ok(described.assertionKinds.includes(kind));
+        assert.ok(described.layoutFindingKinds.includes('table-action-overflow'));
+        assert.match(described.coverageGuidance.forms, /optional.*Dates/s);
+        const coveragePlan = await client.callTool({ name: 'create_test_plan', arguments: { plan: single('coverage-plan', [
+          { type: 'fill', selector: '#expiry', value: '2000-01-01T00:00' },
+          { type: 'link', selector: '#details', expectedStatus: 200 },
+          { type: 'wait', expect: { kind: 'text', selector: '#job', contains: 'Completed' }, timeoutMs: 1000 }
+        ]) } });
+        assert.equal(coveragePlan.isError, undefined);
+        const coverageWarnings = JSON.parse(coveragePlan.content[0].text).warnings;
+        assert.ok(coverageWarnings.some(message => /date-like/.test(message)));
+        assert.ok(coverageWarnings.some(message => /soft 404/.test(message)));
+        assert.ok(coverageWarnings.some(message => /completion deadline/.test(message)));
         const before = site.negativeRequests.length;
         const planned = await client.callTool({ name: 'create_test_plan', arguments: { plan: single('mcp-negative', [rejectStep({ unchanged: [] })]) } });
         assert.equal(planned.isError, undefined, JSON.stringify(planned));

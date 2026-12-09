@@ -4,7 +4,7 @@ import http from 'node:http';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { configSchema, planSchema } from '../dist/contracts.js';
+import { assertionSchema, configSchema, planSchema, stepSchema } from '../dist/contracts.js';
 import { RequestPolicy, ScopeProxy } from '../dist/network.js';
 import { TestEngine } from '../dist/engine.js';
 import { Browser } from '../dist/browser.js';
@@ -166,6 +166,31 @@ test('failed startup preserves unverified browser profiles and reports cleanup a
     await engine.close();
     await rm(temporary, { recursive: true, force: true });
   }
+});
+
+test('semantic assertions and terminal waits reject ambiguous or unbounded contracts', () => {
+  assert.deepEqual(assertionSchema.parse({ kind: 'nonempty', selector: '.name' }), { kind: 'nonempty', selector: '.name', minCount: 1, rejectTexts: [] });
+  assert.deepEqual(assertionSchema.parse({ kind: 'in-viewport', selector: '.actions' }), { kind: 'in-viewport', selector: '.actions', tolerance: 1 });
+  for (const assertion of [
+    { kind: 'nonempty', selector: '.name', minCount: 0 },
+    { kind: 'nonempty', selector: '.name', minCount: 501 },
+    { kind: 'nonempty', selector: '.name', rejectTexts: [' '] },
+    { kind: 'attribute', selector: '.panel', name: 'onclick', equals: 'arbitrary' },
+    { kind: 'in-viewport', selector: '.actions', tolerance: 100 }
+  ]) assert.throws(() => assertionSchema.parse(assertion));
+  const wait = { type: 'wait', expect: { kind: 'text', selector: '#job', contains: 'Completed' }, timeoutMs: 1000 };
+  assert.equal(stepSchema.parse(wait).timeoutOutcome, 'inconclusive');
+  assert.equal(stepSchema.parse(wait).intervalMs, 500);
+  for (const invalid of [
+    { ...wait, timeoutMs: 300001 }, { ...wait, timeoutMs: 0 }, { ...wait, intervalMs: 0 },
+    { ...wait, expect: { kind: 'network', path: '/api/job', status: 200 } },
+    { ...wait, failure: { kind: 'network', path: '/api/job', status: 500 } },
+    { ...wait, timeoutOutcome: 'passed' },
+    { type: 'link', selector: '#link' }, { type: 'link', selector: '#link', expectedStatus: 600 }
+  ]) assert.throws(() => stepSchema.parse(invalid));
+  const engine = new TestEngine(configSchema.parse({ version: 1, name: 'bounded-wait', baseUrl: 'http://127.0.0.1:1', limits: { runTimeoutMs: 1000 } }));
+  assert.throws(() => engine.validatePlan(rejectionPlan({ ...wait, timeoutMs: 1001 })), /budget/);
+  assert.equal(engine.validatePlan(rejectionPlan(wait)).cases[0].steps[0].timeoutMs, 1000);
 });
 
 const layoutPlan = rule => ({ version: 1, title: 'layout schema', cases: [{ id: 'layout', title: 'layout', source: { kind: 'regression', reference: 'Owned layout fixture' }, steps: [{ type: 'layout', rules: [rule] }] }] });

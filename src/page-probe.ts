@@ -2,6 +2,7 @@ import type { Assertion, Control, LayoutFinding, LayoutRule, LayoutRuleResult, R
 
 export type ProbeInput =
   | { op: 'action'; selector: string; focus?: boolean; editable?: boolean }
+  | { op: 'link'; selector: string }
   | { op: 'check'; assertion: Assertion }
   | { op: 'snapshot'; ignoreSelectors: string[]; overflowTolerance: number; rules: LayoutRule[]; settleTimeoutMs: number }
   | { op: 'mask'; selectors: string[]; id: string }
@@ -30,13 +31,22 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
   };
   const disabled = (element: Element): boolean => element.matches(':disabled') || !!element.closest('[inert], [aria-disabled="true"]');
   const query = (selector: string): Element[] => Array.from(document.querySelectorAll(selector));
+  const clientBox = (element: Element): Rect => {
+    if (element === document.scrollingElement) return { x: 0, y: 0, width: document.documentElement.clientWidth, height: document.documentElement.clientHeight };
+    const r = rect(element);
+    const scaleX = element instanceof HTMLElement && element.offsetWidth ? r.width / element.offsetWidth : 1;
+    const scaleY = element instanceof HTMLElement && element.offsetHeight ? r.height / element.offsetHeight : 1;
+    return { x: r.x + element.clientLeft * scaleX, y: r.y + element.clientTop * scaleY, width: element.clientWidth * scaleX, height: element.clientHeight * scaleY };
+  };
   const clipped = (element: Element, r: Rect, includeSelf = false): Rect => {
     let left = Math.max(0, r.x), top = Math.max(0, r.y);
     let right = Math.min(innerWidth, r.x + r.width), bottom = Math.min(innerHeight, r.y + r.height);
     for (let parent: Element | null = includeSelf ? element : element.parentElement; parent; parent = parent.parentElement) {
-      const s = getComputedStyle(parent), p = parent.getBoundingClientRect();
-      if (/(hidden|clip|scroll|auto)/.test(s.overflowX)) { left = Math.max(left, p.left); right = Math.min(right, p.right); }
-      if (/(hidden|clip|scroll|auto)/.test(s.overflowY)) { top = Math.max(top, p.top); bottom = Math.min(bottom, p.bottom); }
+      const s = getComputedStyle(parent);
+      if (!/(hidden|clip|scroll|auto)/.test(`${s.overflowX} ${s.overflowY}`)) continue;
+      const p = clientBox(parent);
+      if (/(hidden|clip|scroll|auto)/.test(s.overflowX)) { left = Math.max(left, p.x); right = Math.min(right, p.x + p.width); }
+      if (/(hidden|clip|scroll|auto)/.test(s.overflowY)) { top = Math.max(top, p.y); bottom = Math.min(bottom, p.y + p.height); }
     }
     return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
   };
@@ -237,17 +247,84 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
       if (!point || !point.hit || !(point.hit === element || element.contains(point.hit))) return { ok: false, reason: 'Element is clipped or covered at the interaction point' };
       return { ok: true, value: { x: point.x, y: point.y, ...(input.editable ? { password: element instanceof HTMLInputElement && element.type === 'password' } : {}) } };
     }
+    if (input.op === 'link') {
+      const matches = query(input.selector);
+      if (matches.length !== 1) return { ok: false, reason: matches.length ? 'Link selector matches multiple elements' : 'Link selector did not match an element' };
+      const element = matches[0]!;
+      if (!(element instanceof HTMLAnchorElement) || !rendered(element)) return { ok: false, reason: 'Link selector must match a visible HTML anchor' };
+      if (element.hasAttribute('download')) return { ok: false, reason: 'Download links are not supported' };
+      const href = (element.getAttribute('href') ?? '').replace(/[\t\r\n]/g, '').trim();
+      if (!href || href.startsWith('#')) return { ok: false, reason: 'Link must have a nonempty, non-fragment-only href' };
+      const url = new URL(element.href);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return { ok: false, reason: 'Link must use HTTP(S) without URL credentials' };
+      return { ok: true, value: url.href };
+    }
     if (input.op === 'check') {
       const assertion = input.assertion;
       if (assertion.kind === 'url') return { ok: true, value: location.href.includes(assertion.includes) };
       if (assertion.kind === 'network') return { ok: false, reason: 'Network assertions must use intercepted events' };
       const elements = query(assertion.selector);
+      if (['nonempty', 'attribute', 'in-viewport'].includes(assertion.kind) && elements.length > 500) return { ok: false, reason: 'Assertion exceeds the 500-element limit' };
       let value: boolean;
       switch (assertion.kind) {
         case 'visible': value = elements.some(rendered); break;
         case 'hidden': value = !elements.some(rendered); break;
         case 'count': value = elements.length === assertion.equals; break;
         case 'text': value = elements.some(element => rendered(element) && safeText(element, 100000).includes(assertion.contains)); break;
+        case 'nonempty': {
+          const rejected = new Set(assertion.rejectTexts.map(text => text.replace(/\s+/g, ' ').trim()));
+          const deadline = performance.now() + 50;
+          let nodes = 0, characters = 0;
+          value = elements.length >= assertion.minCount;
+          for (const element of elements) {
+            if (!rendered(element)) { value = false; break; }
+            const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+            let text = '', node: Node | null;
+            while ((node = walker.nextNode()) && text.length <= 200) {
+              const raw = node.textContent ?? '';
+              characters += raw.length;
+              if (++nodes > 10000 || raw.length > 2000 || characters > 200000 || performance.now() > deadline) return { ok: false, reason: 'Nonempty text observation exceeded its bounded node, character or time budget' };
+              const parent = node.parentElement;
+              if (!parent || parent.closest('input,textarea,[contenteditable]:not([contenteditable="false"]),script,style,noscript,template') || !rendered(parent)) continue;
+              const segment = raw.replace(/\s+/g, ' ').trim();
+              if (segment) text += `${text ? ' ' : ''}${segment}`;
+            }
+            if (!text.length || rejected.has(text)) { value = false; break; }
+          }
+          break;
+        }
+        case 'attribute': value = elements.length > 0 && elements.every(element => rendered(element) && element.getAttribute(assertion.name) === assertion.equals); break;
+        case 'in-viewport': {
+          const geometry = elements.map(element => ({ element, fragments: element.getClientRects() }));
+          if (geometry.reduce((count, entry) => count + entry.fragments.length, 0) > 1000) return { ok: false, reason: 'Viewport assertion exceeds the 1000-fragment / 5000-hit-point limit' };
+          value = geometry.length > 0 && geometry.every(({ element, fragments }) => {
+            if (!rendered(element)) return false;
+            const boxes = Array.from(fragments).filter(box => box.width > 0 && box.height > 0);
+            return boxes.length > 0 && boxes.every(box => {
+              const visible = clipped(element, box), t = assertion.tolerance;
+              if (visible.width <= 0 || visible.height <= 0 || visible.x - box.x > t || visible.y - box.y > t ||
+                  box.right - visible.x - visible.width > t || box.bottom - visible.y - visible.height > t) return false;
+              const style = getComputedStyle(element);
+              const scaleX = element instanceof HTMLElement && element.offsetWidth ? box.width / element.offsetWidth : 1;
+              const scaleY = element instanceof HTMLElement && element.offsetHeight ? box.height / element.offsetHeight : 1;
+              const radius = (value: string, size: number, scale: number): number => (Number.parseFloat(value) || 0) * (value.endsWith('%') ? size / 100 : scale);
+              const points: [number, number][] = [[visible.x + visible.width / 2, visible.y + visible.height / 2]];
+              const corners = [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius, style.borderBottomRightRadius];
+              // Rounded-corner cutouts are not painted or hit-testable parts of the element.
+              for (let corner = 0; corner < corners.length; corner++) {
+                const [rx = '0', ry = rx] = corners[corner]!.split(/\s+/);
+                const dx = Math.min(visible.width / 4, Math.max(1, radius(rx, box.width, scaleX) / 2));
+                const dy = Math.min(visible.height / 4, Math.max(1, radius(ry, box.height, scaleY) / 2));
+                points.push([corner % 2 ? visible.x + visible.width - dx : visible.x + dx, corner >= 2 ? visible.y + visible.height - dy : visible.y + dy]);
+              }
+              return points.every(([x, y]) => {
+                const hit = document.elementFromPoint(x, y);
+                return !!hit && (hit === element || element.contains(hit) || (style.pointerEvents === 'none' && hit.contains(element)));
+              });
+            });
+          });
+          break;
+        }
         case 'value': value = elements.some(element =>
           (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) && element.value === assertion.equals); break;
       }
@@ -282,7 +359,7 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
     const elements = Array.from(allNodes).slice(0, 15000);
     if (allNodes.length > elements.length) { layoutComplete = false; limitations.push('DOM scan truncated to 15000 elements.'); }
     const candidates = elements.filter(element => !ignored(element) && element.matches('a[href],button,input:not([type="hidden"]),select,textarea,[role],[tabindex],[contenteditable="true"]'));
-    if (candidates.length > 300) limitations.push(`Controls truncated to 300 of ${candidates.length} scanned controls.`);
+    if (candidates.length > 300) { layoutComplete = false; limitations.push(`Controls truncated to 300 of ${candidates.length} scanned controls.`); }
     const controls: Control[] = candidates.slice(0, 300).map(element => {
       const labelledBy = (element.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id)).filter((label): label is HTMLElement => !!label).map(label => safeText(label, 200)).join(' ');
       const labels = 'labels' in element ? (element as HTMLInputElement).labels : null;
@@ -318,7 +395,19 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
     }
     for (let index = 0; index < controls.length; index++) {
       const control = controls[index]!, element = candidates[index]!;
-      if (!control.visible || control.disabled) continue;
+      if (!control.visible) continue;
+      if (element.matches('button,a,[role="button"]') && element.closest('td,[role="cell"]') && clipped(element, control.rect).height > 0) {
+        for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+          if (!/^(auto|scroll)$/.test(getComputedStyle(parent).overflowX)) continue;
+          if (parent.scrollWidth <= parent.clientWidth) continue;
+          const box = clientBox(parent), r = control.rect;
+          if (r.x < box.x - tolerance || r.x + r.width > box.x + box.width + tolerance) {
+            add({ kind: 'table-action-overflow', severity: 'candidate', selector: control.selector, relatedSelector: uniqueSelector(parent), rect: r, relatedRect: box, message: 'A vertically visible table action is horizontally clipped by an overflowing scroll container; horizontal scrolling may be required to expose it.' });
+            break;
+          }
+        }
+      }
+      if (control.disabled) continue;
       const point = hitPoint(element);
       if (point?.hit && !ignored(point.hit) && point.hit !== element && !element.contains(point.hit)) add({ kind: 'covered-control', severity: 'candidate', selector: control.selector, message: 'A currently viewport-visible control is covered at its center; review intentional overlays.', rect: control.rect });
     }
@@ -334,10 +423,19 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
       const a = first[0]!, b = second[0]!;
       if (a === b || ignored(a) || ignored(b)) return { ok: false, reason: 'Layout rule requires distinct elements not excluded by ignoreSelectors' };
       const ar = rect(a), br = rect(b);
-      const difference = Math.abs(ar.y + ar.height / 2 - br.y - br.height / 2);
-      if (difference > rule.tolerance) {
-        result.outcome = 'mismatch';
-        add({ kind: 'alignment-mismatch', severity: 'candidate', selector: rule.first, relatedSelector: rule.second, rect: ar, relatedRect: br, message: `Declared same-row rule differs by ${difference.toFixed(1)}px vertically (tolerance ${rule.tolerance}px); review against its requirement source.` });
+      if (rule.kind === 'non-overlap') {
+        const width = Math.min(ar.x + ar.width, br.x + br.width) - Math.max(ar.x, br.x);
+        const height = Math.min(ar.y + ar.height, br.y + br.height) - Math.max(ar.y, br.y);
+        if (width > rule.tolerance && height > rule.tolerance) {
+          result.outcome = 'mismatch';
+          add({ kind: 'declared-overlap', severity: 'candidate', selector: rule.first, relatedSelector: rule.second, rect: ar, relatedRect: br, message: `Declared non-overlap rule intersects by ${width.toFixed(1)}px horizontally and ${height.toFixed(1)}px vertically (tolerance ${rule.tolerance}px); review against its requirement source.` });
+        }
+      } else {
+        const difference = Math.abs(ar.y + ar.height / 2 - br.y - br.height / 2);
+        if (difference > rule.tolerance) {
+          result.outcome = 'mismatch';
+          add({ kind: 'alignment-mismatch', severity: 'candidate', selector: rule.first, relatedSelector: rule.second, rect: ar, relatedRect: br, message: `Declared same-row rule differs by ${difference.toFixed(1)}px vertically (tolerance ${rule.tolerance}px); review against its requirement source.` });
+        }
       }
     }
     const styles = new Map<Element, CSSStyleDeclaration>();

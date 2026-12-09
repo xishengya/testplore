@@ -69,10 +69,24 @@ cancelled：用户取消。
 
 用例结构
 每个用例包含id/title/source/role/viewports/steps。source.kind支持confirmed、regression、inferred；reference填写真实需求或确认依据，不要把代码实现本身伪装成验收规则。
-支持navigate、click、fill、press、reject、hover、scroll、resize、assert、inspect、layout、screenshot、visual、api。完整字段通过schema --kind plan读取。
+支持navigate、click、fill、press、reject、hover、scroll、resize、assert、wait、link、inspect、layout、screenshot、visual、api。完整字段通过schema --kind plan读取。
 click与press的expect支持visible、hidden、text、value、count、url、network。网络断言对该动作开始后的事件匹配路径、方法和状态，不把历史请求当成动作效果。
 API步骤用于独立接口验证，不代表对应UI流程通过。支持状态码以及JSON点路径的equals/type/minLength。
 视觉基线必须人工确认并放在插件baselines目录。visual.baseline是该目录下的相对PNG路径；不得自动接受当前截图。差异按像素容差计算，尺寸变化明确不匹配，结果作为待复核变化，不自动认定缺陷。
+
+功能分支、数据展示与完成状态
+表单须覆盖必填及可选字段、日期不设置/设置/过去/边界/未来和已确认的时区转换契约；只测默认输入不能代表完整流程。原生date/datetime-local不支持fill，需真实日历DOM交互；能力不足时blocked，不允许用脚本赋值或API替代UI通过。
+nonempty断言检查所有匹配元素的渲染文字非空，至少minCount（默认1，最大500）个；rejectTexts（默认[]）按确认规则排除空占位文案。零匹配、隐藏或空文本不能通过；超过500个匹配元素、10000个文本节点、单节点2000字符、总计200000字符或50ms扫描预算时为受阻，不把截断扫描算通过。这不是接口与页面数据一致性检查。
+attribute断言对所有匹配元素核验name与equals，name仅限role、aria-expanded、aria-modal、aria-controls、data-state；至少一个匹配且全部渲染。用于按相同契约覆盖各体验分类的展开状态/面板角色，不宣称视觉完全相同。
+in-viewport断言检查所有匹配元素在当前视口及祖先裁切范围内，并以有界命中点检查遮挡；tolerance默认1像素。不滚动、不点击，适用于明确要求无需横向滚动即可使用的操作。空集合不能通过；不替代完整绘制审查。
+{"type":"assert","expect":{"kind":"nonempty","selector":"#ranking tbody .username","minCount":1,"rejectTexts":["—"]}}
+{"type":"assert","expect":{"kind":"attribute","selector":"#config-panel","name":"role","equals":"complementary"}}
+{"type":"assert","expect":{"kind":"in-viewport","selector":"#storage-table .actions button"}}
+wait轮询同一任务的页面终态，字段expect、可选failure（均不能为network）、timeoutMs（100至300000）、intervalMs（默认500，100至5000）及timeoutOutcome（默认inconclusive，可选failed）。failure先于成功判定；默认超时只表示终态未验证，不证明永远卡住。设failed须有明确业务完成时限。禁止超过现有runTimeoutMs或自动增大请求预算。观察已有训练不授权启动新任务；成功后仍需按契约核验结果产物。
+{"type":"wait","expect":{"kind":"text","selector":"#job-state","contains":"Completed"},"failure":{"kind":"text","selector":"#job-state","contains":"Failed"},"timeoutMs":30000,"intervalMs":1000,"timeoutOutcome":"inconclusive"}
+link读取单个已渲染HTTP(S)锚点，在当前测试页导航真实href并检查新的主文档状态；它不验证onclick、弹窗或下载。必须声明selector及expectedStatus。拒绝下载、hash-only、非HTTP(S)、嵌入凭据地址；来源/重定向仍受原有网络策略控制，不自动放宽跨域。状态不符为failed，401/403不符为blocked，无新主文档状态为blocked；HTTP 200可能是登录或软404，须继续断言目标正文。链接查询参数只在运行内存用于真实导航，不写入网络/快照URL。
+{"type":"link","selector":"#model-documentation","expectedStatus":200}
+本节选择器、文本和状态均为说明示例，不授权业务写入，不代表真实项目已复现。所有分支、角色、宽度、有/无/长数据及异步终态逐项记入测试矩阵；遗漏项保持未测。
 
 负向业务约束与错误反馈
 在正常流程旁主动盘点已确认的负向约束，不能只测合法输入。constraint支持unique（唯一性）、required（必填）、format（格式）、range（范围）、reference（引用）、permission（权限）、state（状态）、custom。唯一性用例中的精确重名、创建/重命名、唯一性作用域、大小写及空白处理规则均须有确认依据，不推断所有名称都唯一；其余约束也应逐项确认允许/拒绝条件及反馈文案。
@@ -89,6 +103,8 @@ JSON的StepResult.rejection仅记录constraint、via、matchedRequests、status�
 此能力只验证本次动作、窗口内匹配的拒绝及声明的反馈/页面条件，不证明数据库正确性、全部业务约束覆盖或服务端永不变更。
 
 布局与宽度扫描
+non-overlap与same-row使用同一组字段，用于明确不能相交的两个元素；矩形双轴交集均超过容差时记录declared-overlap候选。未确认的叠层规则不能推断为缺陷。
+table-action-overflow提示当前垂直视口内表格操作因水平滚动容器而被横向裁切；只作候选，不把合法横滚、正确sticky列或屏外行自动判错。无数据不能证明操作列可用；以受控长名称在宽屏和窄屏分别观察，必要时配合in-viewport明确断言。
 layout可附带明确同排要求（JSON计划示例）：
 {"type":"layout","rules":[{"kind":"same-row","first":"#list-title","second":"#create","tolerance":8,"minWidth":1024}]}
 tolerance默认8像素；minWidth/maxWidth可选，边界均包含，minWidth > maxWidth会被拒绝。仅在适用宽度检查；first、second各须恰好匹配一个可见元素，缺失或歧义均为blocked，范围外记录outside-breakpoint而非通过。
