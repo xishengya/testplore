@@ -4,7 +4,7 @@ import { constants, rmSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { CdpConnection, type CdpParams } from './cdp.js';
-import { TestError, layoutRuleSchema, type LayoutRule, type Assertion, type NetworkEntry, type Snapshot, type Viewport, type RejectionStep, type RejectionObservation, type Outcome, type Step } from './contracts.js';
+import { TestError, layoutRuleSchema, type LayoutRule, type Assertion, type NetworkEntry, type Snapshot, type ScrollPosition, type Viewport, type RejectionStep, type RejectionObservation, type Outcome, type Step } from './contracts.js';
 import { apiProbe, pageProbe, type ApiProbeInput, type ProbeInput, type ProbeResult, type FeedbackObservation } from './page-probe.js';
 
 export interface LaunchOptions {
@@ -548,10 +548,11 @@ export class BrowserPage {
 
   async hover(selector: string): Promise<void> { const point = await this.action(selector); await this.rpc('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point }); }
 
-  async scroll(deltaY: number, selector?: string): Promise<void> {
-    if (!Number.isFinite(deltaY) || Math.abs(deltaY) > 10000) throw new TestError('blocked', 'Scroll delta is outside the supported range');
+  async scroll(deltaY: number, selector?: string, deltaX = 0): Promise<void> {
+    if ([deltaX, deltaY].some(value => !Number.isFinite(value) || Math.abs(value) > 10000)) throw new TestError('blocked', 'Scroll delta is outside the supported range');
     const point = selector ? await this.action(selector) : { x: this.viewport.width / 2, y: this.viewport.height / 2 };
-    await this.rpc('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY });
+    await this.rpc('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX, deltaY });
+    await this.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
   }
 
   async resize(width: number, height: number): Promise<void> {
@@ -742,6 +743,25 @@ export class BrowserPage {
       await Promise.allSettled(pending);
       if (!this.stopped && !this.owner.cdp.closed && !this.owner.options.signal?.aborted) await this.probe({ op: 'feedback-stop', id }, 500);
     }
+  }
+
+  async scrollScreenshots(limit: number, masks: string[], save: (data: Buffer, position: ScrollPosition) => Promise<void>): Promise<void> {
+    if (!limit) return;
+    const { moves, selectors } = await this.probe<{ moves: { from: ScrollPosition; to: ScrollPosition }[]; selectors: string[] }>({ op: 'scroll-plan', limit });
+    const move = (position: ScrollPosition) => this.probe<ScrollPosition>({ op: 'scroll-to', position });
+    const same = (a: ScrollPosition, b: ScrollPosition) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1;
+    for (const { from, to } of moves) {
+      try {
+        const actual = await move(to);
+        if (!same(from, actual)) {
+          if (selectors.length) actual.revealedSelectors = await this.probe<string[]>({ op: 'revealed', selectors });
+          await save(await this.screenshot(masks), actual);
+        }
+      } finally {
+        if (!same(from, await move(from))) throw new TestError('blocked', 'Could not restore the original scroll position after screenshot sampling');
+      }
+    }
+    if (moves.length) this.noteLimitation('Scroll screenshots sample selected positions only. Missing content in one viewport is not evidence of a display defect.');
   }
 
   async screenshot(masks: string[] = []): Promise<Buffer> {

@@ -2,9 +2,9 @@
 
 供不同 Agent 使用的后台 Web 测试工具，通过 **MCP stdio 或 CLI** 接入，以独立 headless Chromium 进程和直接 CDP 执行测试。不依赖特定 Agent 宿主、Playwright 或 Puppeteer。
 
-**当前版本：0.1.2** · **Node.js：>= 22.12.0** · **浏览器：另行安装 Chrome、Edge 或 Chromium**
+**当前版本：0.1.3** · **Node.js：>= 22.12.0** · **浏览器：另行安装 Chrome、Edge 或 Chromium**
 
-[下载发行版](https://github.com/xishengya/testplore/releases/tag/v0.1.2) · [完整使用说明](USAGE.txt) · [项目配置示例](examples/project.example.json) · [测试计划示例](examples/plan.example.json) · [MCP 配置示例](examples/mcp.example.json)
+[已发布版本](https://github.com/xishengya/testplore/releases) · [完整使用说明](USAGE.txt) · [项目配置示例](examples/project.example.json) · [测试计划示例](examples/plan.example.json) · [MCP 配置示例](examples/mcp.example.json)
 
 > 只测试明确授权的目标。默认限制为只读请求，但 GET 和登录仍可能产生服务端副作用。负向测试也可能被错误接受并写入，不能因为“预期失败”而跳过写入授权。
 
@@ -22,12 +22,12 @@
 
 ## 下载与安装
 
-当前仓库为私有仓库，需要获授权的 GitHub 账号才能访问发行版。请在 Release 的 **Assets** 中选择以下安装包，GitHub 自动生成的 `Source code (zip/tar.gz)` 是源码，不是免构建的运行包。
+0.1.3 为本地构建版，以下文件名对应本次构建。当前仓库为私有仓库，需要获授权的 GitHub 账号才能访问发行版。请在 Release 的 **Assets** 中选择以下安装包，GitHub 自动生成的 `Source code (zip/tar.gz)` 是源码，不是免构建的运行包。
 
 | 文件 | 用途 |
 | --- | --- |
-| `testplore-0.1.2.zip` | 解压后直接通过 CLI/MCP 运行 |
-| `testplore-0.1.2.tgz` | 通过 npm 安装到指定目录，供 Node.js/MCP 宿主使用 |
+| `testplore-0.1.3.zip` | 解压后直接通过 CLI/MCP 运行 |
+| `testplore-0.1.3.tgz` | 通过 npm 安装到指定目录，供 Node.js/MCP 宿主使用 |
 | `SHA256SUMS.txt` | 两种安装包的 SHA-256 完整性校验值 |
 
 两种安装包均包含编译后的 `dist`、生产依赖、通用示例、Skill 和说明文档；不包含本项目开发源码、回归测试、私有项目配置、凭据、视觉基线或测试证据。**不需要再运行 `npm ci` 或构建**，但 Node.js 和浏览器必须单独准备。此版本不发布到 npm 公共注册表。
@@ -38,8 +38,8 @@
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\testplore-0.1.2.zip -Algorithm SHA256
-Get-FileHash .\testplore-0.1.2.tgz -Algorithm SHA256
+Get-FileHash .\testplore-0.1.3.zip -Algorithm SHA256
+Get-FileHash .\testplore-0.1.3.tgz -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -167,10 +167,12 @@ node dist/cli.js run --config examples/project.local.json --plan examples/plan.l
 
 CLI 执行测试的退出码：`0` 通过、`1` 失败、`2` 受阻或取消、`3` 待确认。**`inspect` 成功观察时返回 `0`，不代表业务验收通过**；`doctor`、`validate` 等命令的 `0` 仅表示对应检查成功。
 
+轮询时可给 MCP 的 `get_run_status` 传入 `summary: true`，或给 CLI 的 `status` 加上 `--summary`。摘要中的 `counts` 按已执行完的用例和视口组合统计，`currentCase` 单列正在执行的用例。等运行结束后，省略摘要参数即可查看完整步骤、网络记录和证据编号。HTML 报告顶部的非零计数可跳到对应的用例目录，点击用例标题查看详情。
+
 完整报告在结束后写入插件根目录的 `.runs/<运行ID>/report.json` 和 `report.html`。运行中的进度通过同一 MCP 服务查询；独立 CLI 的 `status` 只读取已落盘报告。页面台账和选择器计数不是全站覆盖率，必须另外列出未测页面、角色、宽度和数据状态。
 
 ```sh
-node dist/cli.js status --config examples/project.local.json --run <运行ID>
+node dist/cli.js status --config examples/project.local.json --run <运行ID> [--summary]
 node dist/cli.js purge --config examples/project.local.json --run <运行ID> --yes
 ```
 
@@ -187,6 +189,12 @@ node dist/cli.js purge --config examples/project.local.json --run <运行ID> --y
 - 视觉基线必须由用户确认并放入 `baselines`；像素差异和布局几何发现不自动等同产品缺陷，也不是完整 WCAG 审计。
 - 当前主要支持普通文档 CSS 定位；完整 iframe、Shadow DOM、自绘 canvas、原生弹窗、文件对话框、桌面 IPC、WebSocket 业务流和跨浏览器兼容性不在首版保证范围。
 - 无任意 JavaScript MCP 工具、强制点击、系统输入降级或自动全站点击爬虫；没有远程 Worker 调度协议。后台运行仍消耗本机资源，严格隔离需专用机器。
+
+## 滚动补拍与复核
+
+页面检查（`CLI inspect`、`MCP inspect_target`）、计划里的 `screenshot` 和按策略保存的 `layout` 截图都会保留原图，再对长页面和当前可见的可滚动容器横向或纵向补拍。每张补拍图重新应用遮罩，拍完恢复原滚动位置。HTML 图注和 JSON 的 `artifacts[].scroll` 记录实际偏移，省略 `selector` 表示整页。复核内容缺失前，请先看同一步的补拍图。每次从前 300 个常用控件中选取最多 50 个原本被裁切的控件，按选择器复查。scroll.revealedSelectors 列出补拍时通过视口与遮挡检查的选择器。动态列表可能复用同一选择器，请结合行内容判断。未列出的控件仍需复核。
+
+每次默认最多补拍 4 张，可在项目配置中设置 `artifacts.maxScrollShots`（0 至 6，0 关闭）。滚动可能触发懒加载和页面事件，恢复位置不会撤销这些副作用。抽样可能漏掉长列表、虚拟列表和首屏外的容器。需要精确复核时，使用 `scroll` 后接 `screenshot`，例如 `{"type":"scroll","selector":"#table","deltaX":500,"deltaY":0}`。单张截图没显示某项内容，不能据此认定内容缺失。`in-viewport` 仍检查当前视口，`visual` 基线对比仍只使用原位置。
 
 ## 从源码开发与验证
 

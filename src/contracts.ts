@@ -64,7 +64,7 @@ export const stepSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('fill'), selector: z.string().min(1), value: z.string().optional(), valueEnv: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional() }).refine(v => (v.value === undefined) !== (v.valueEnv === undefined), 'Provide exactly one of value or valueEnv'),
   z.object({ type: z.literal('press'), selector: z.string().min(1), key: z.enum(['Enter', 'Tab', 'Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Space']), expect: assertionSchema.optional() }),
   z.object({ type: z.literal('hover'), selector: z.string().min(1) }),
-  z.object({ type: z.literal('scroll'), selector: z.string().optional(), deltaY: z.number().min(-10000).max(10000) }),
+  z.object({ type: z.literal('scroll'), selector: z.string().optional(), deltaY: z.number().min(-10000).max(10000), deltaX: z.number().min(-10000).max(10000).optional() }),
   z.object({ type: z.literal('resize'), width: z.number().int().min(240).max(3840), height: z.number().int().min(240).max(2160) }),
   z.object({ type: z.literal('assert'), expect: assertionSchema }),
   z.object({ type: z.literal('wait'), expect: assertionSchema.refine(value => value.kind !== 'network', 'Terminal waits require a page-state assertion'), failure: assertionSchema.refine(value => value.kind !== 'network', 'Failure states require a page-state assertion').optional(), timeoutMs: z.number().int().min(100).max(300000), intervalMs: z.number().int().min(100).max(5000).default(500), timeoutOutcome: z.enum(['failed', 'inconclusive']).default('inconclusive') }).strict(),
@@ -102,7 +102,7 @@ export const configSchema = z.object({
   })).default([{ name: 'anonymous' }]),
   viewports: z.array(viewportSchema).min(1).max(12).default([{ name: 'desktop', width: 1440, height: 900 }, { name: 'mobile', width: 390, height: 844 }]),
   limits: z.object({ maxCases: z.number().int().min(1).max(200).default(30), maxSteps: z.number().int().min(1).max(1000).default(300), runTimeoutMs: z.number().int().min(1000).max(3600000).default(300000), maxRequests: z.number().int().min(10).max(20000).default(3000) }).default({ maxCases: 30, maxSteps: 300, runTimeoutMs: 300000, maxRequests: 3000 }),
-  artifacts: z.object({ screenshots: z.enum(['all', 'failure', 'none']).default('failure'), masks: z.array(z.string()).default([]), maxSnapshots: z.number().int().min(1).max(100).default(30) }).default({ screenshots: 'failure', masks: [], maxSnapshots: 30 }),
+  artifacts: z.object({ screenshots: z.enum(['all', 'failure', 'none']).default('failure'), masks: z.array(z.string()).default([]), maxScrollShots: z.number().int().min(0).max(6).default(4), maxSnapshots: z.number().int().min(1).max(100).default(30) }).default({ screenshots: 'failure', masks: [], maxScrollShots: 4, maxSnapshots: 30 }),
   layout: z.object({ ignoreSelectors: z.array(z.string()).default([]), overflowTolerance: z.number().min(0).max(50).default(2) }).default({ ignoreSelectors: [], overflowTolerance: 2 })
 }).strict().superRefine((value, ctx) => {
   for (const group of [value.roles, value.viewports]) {
@@ -138,7 +138,8 @@ export interface LayoutRuleResult { kind: 'same-row' | 'non-overlap'; first: str
 export interface Snapshot { url: string; title: string; text: string; controls: Control[]; links: string[]; findings: LayoutFinding[]; limitations: string[]; viewport: { width: number; height: number }; scroll: { x: number; y: number }; layoutComplete: boolean; layoutRules: LayoutRuleResult[] }
 export interface PageCoverage { url: string; role: string; width: number; height: number; inspections: number; layoutChecks: number }
 export interface NetworkEntry { id: string; url: string; method: string; at: string; status?: number; error?: string; blocked?: boolean }
-export interface Artifact { id: string; kind: 'screenshot' | 'snapshot' | 'report' | 'visual-diff'; path: string }
+export interface ScrollPosition { revealedSelectors?: string[]; selector?: string; x: number; y: number }
+export interface Artifact { scroll?: ScrollPosition; id: string; kind: 'screenshot' | 'snapshot' | 'report' | 'visual-diff'; path: string }
 export interface StepResult { index: number; type: string; outcome: Outcome; message: string; durationMs: number; artifacts: string[]; rejection?: RejectionObservation }
 export interface CaseResult { id: string; title: string; role: string; viewport: Viewport; outcome: Outcome; source: TestPlan['cases'][number]['source']; steps: StepResult[]; findings: LayoutFinding[]; network: NetworkEntry[]; errors: string[] }
 export interface RunReport { version: 1; id: string; title: string; project: string; startedAt: string; finishedAt?: string; state: 'queued' | 'running' | 'completed' | 'cancelled'; outcome?: Outcome; cases: CaseResult[]; artifacts: Artifact[]; limitations: string[]; coverage: { plannedCases: number; executedCases: number; discoveredControls: number; exercisedSelectors: number; unverifiedActions: number; pages: PageCoverage[] }; cleanup: { browserClosed: boolean; temporaryProfilesRemoved: boolean }; error?: string }

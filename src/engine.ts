@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Browser, type BrowserPage } from './browser.js';
-import { configSchema, planSchema, TestError, type ProjectConfig, type TestPlan, type RunReport, type CaseResult, type Step, type Outcome, type StepResult, type Snapshot } from './contracts.js';
+import { configSchema, planSchema, TestError, type ProjectConfig, type TestPlan, type RunReport, type CaseResult, type Step, type Outcome, type StepResult, type ScrollPosition, type Snapshot } from './contracts.js';
 import { RequestPolicy, ScopeProxy, verifyTls } from './network.js';
 import { redact, writeReport, comparePng } from './report.js';
 
@@ -103,10 +103,26 @@ export class TestEngine {
     if (!job) throw new TestError('blocked', 'Unknown run id');
     return redact(await job.done, this.secrets);
   }
-  async get(id: string): Promise<RunReport> {
+  private async readRun(id: string): Promise<RunReport> {
     this.validateId(id);
-    const job = this.jobs.get(id);
-    return redact(job?.report ?? JSON.parse(await readFile(path.join(this.runRoot, id, 'report.json'), 'utf8')), this.secrets);
+    return this.jobs.get(id)?.report ?? JSON.parse(await readFile(path.join(this.runRoot, id, 'report.json'), 'utf8'));
+  }
+  async get(id: string): Promise<RunReport> {
+    return redact(await this.readRun(id), this.secrets);
+  }
+  async summary(id: string) {
+    const report = await this.readRun(id);
+    const { plannedCases, executedCases } = report.coverage;
+    const counts: Record<Outcome, number> = { passed: 0, failed: 0, blocked: 0, inconclusive: 0, skipped: 0, cancelled: 0 };
+    // The sequential runner appends a provisional case before executing its steps.
+    for (const item of report.cases.slice(0, executedCases)) counts[item.outcome]++;
+    const active = report.state === 'running' ? report.cases[executedCases] : undefined;
+    return redact({
+      id: report.id, state: report.state, outcome: report.outcome, error: report.error,
+      startedAt: report.startedAt, finishedAt: report.finishedAt,
+      plannedCases, executedCases, counts, artifactCount: report.artifacts.length,
+      currentCase: active && { id: active.id, viewport: active.viewport.name, role: active.role }
+    }, this.secrets);
   }
   cancel(id: string): { id: string; cancelled: boolean } {
     const job = this.jobs.get(id);
@@ -151,11 +167,11 @@ export class TestEngine {
     let snapshotCount = 0;
     const timer = setTimeout(() => controller.abort(new TestError('blocked', 'Run exceeded its time budget')), this.config.limits.runTimeoutMs);
     const checkAbort = () => { if (controller.signal.aborted) throw controller.signal.reason; };
-    const addArtifact = async (kind: 'screenshot' | 'snapshot' | 'visual-diff', content: Buffer | string): Promise<string> => {
+    const addArtifact = async (kind: 'screenshot' | 'snapshot' | 'visual-diff', content: Buffer | string, scroll?: ScrollPosition): Promise<string> => {
       const id = randomUUID();
       const filename = `${id}.${kind === 'snapshot' ? 'json' : 'png'}`;
       await writeFile(path.join(dir, filename), content, { mode: 0o600 });
-      report.artifacts.push({ id, kind, path: filename });
+      report.artifacts.push({ id, kind, path: filename, ...(scroll && { scroll }) });
       return id;
     };
     try {
@@ -209,8 +225,8 @@ export class TestEngine {
                   report.limitations.push(...snapshot.limitations);
                   if (snapshotCount++ < this.config.artifacts.maxSnapshots) stepResult.artifacts.push(await addArtifact('snapshot', JSON.stringify(redact(snapshot, this.secrets), null, 2)));
                   else report.limitations.push('Snapshot artifact limit reached; some observations were not saved.');
-                }, async (buffer, kind) => {
-                  const id = await addArtifact(kind, buffer); stepResult.artifacts.push(id); return id;
+                }, async (buffer, kind, scroll) => {
+                  const id = await addArtifact(kind, buffer, scroll); stepResult.artifacts.push(id); return id;
                 });
                 assertions += response.assertions;
                 unverified += response.unverified;
@@ -221,7 +237,7 @@ export class TestEngine {
                   const observation = await page.snapshot();
                   exercised.add(`${role.name}|${observation.viewport.width}x${observation.viewport.height}|${observation.url}|${step.selector}`);
                 }
-                if (this.config.artifacts.screenshots === 'all' && step.type !== 'screenshot' && step.type !== 'visual') stepResult.artifacts.push(await addArtifact('screenshot', await page.screenshot(this.config.artifacts.masks)));
+                if (this.config.artifacts.screenshots === 'all' && step.type !== 'screenshot' && step.type !== 'visual' && step.type !== 'layout') stepResult.artifacts.push(await addArtifact('screenshot', await page.screenshot(this.config.artifacts.masks)));
               } catch (error) {
                 const blockedByPolicy = page.network.slice(networkStart).some(entry => entry.blocked);
                 stepResult.outcome = blockedByPolicy ? 'blocked' : error instanceof TestError ? error.outcome : 'blocked';
@@ -284,9 +300,14 @@ export class TestEngine {
     }
     return report;
   }
-  private async executeStep(step: Step, page: BrowserPage, token: ProjectConfig['roles'][number]['apiToken'], runDir: string, observe: (snapshot: Snapshot) => Promise<void>, image: (data: Buffer, kind: 'screenshot' | 'visual-diff') => Promise<string>): Promise<{ assertions: number; unverified: number; message: string; outcome?: Outcome; rejection?: StepResult['rejection'] }> {
+  private async executeStep(step: Step, page: BrowserPage, token: ProjectConfig['roles'][number]['apiToken'], runDir: string, observe: (snapshot: Snapshot) => Promise<void>, image: (data: Buffer, kind: 'screenshot' | 'visual-diff', scroll?: ScrollPosition) => Promise<string>): Promise<{ assertions: number; unverified: number; message: string; outcome?: Outcome; rejection?: StepResult['rejection'] }> {
     const verified = { assertions: 1, unverified: 0, message: 'Explicit expectation verified' };
     const operation = { assertions: 0, unverified: 0, message: 'Operation completed; not a business assertion' };
+    const capture = async () => {
+      const { maxScrollShots, masks } = this.config.artifacts;
+      await image(await page.screenshot(masks), 'screenshot');
+      await page.scrollScreenshots(maxScrollShots, masks, async (data, position) => { await image(data, 'screenshot', position); });
+    };
     switch (step.type) {
       case 'navigate': await page.goto(this.policy.resolve(step.url)); return operation;
       case 'fill': await page.fill(step.selector, step.valueEnv ? requiredEnv(step.valueEnv) : step.value!, Boolean(step.valueEnv)); return operation;
@@ -317,7 +338,7 @@ export class TestEngine {
         return { ...verified, message: `Declared link destination returned HTTP ${step.expectedStatus}; destination navigation does not verify the anchor click handler or soft-404 content` };
       }
       case 'hover': await page.hover(step.selector); return operation;
-      case 'scroll': await page.scroll(step.deltaY, step.selector); return operation;
+      case 'scroll': await page.scroll(step.deltaY, step.selector, step.deltaX); return operation;
       case 'resize': await page.resize(step.width, step.height); return operation;
       case 'inspect': await observe(await page.snapshot(this.config.layout)); return { ...operation, message: 'Page inventory recorded; coverage limited to observed surfaces' };
       case 'layout': {
@@ -325,13 +346,15 @@ export class TestEngine {
         await observe(snapshot);
         const skipped = snapshot.layoutRules.filter(rule => rule.outcome === 'outside-breakpoint').length;
         const scope = `Viewport ${snapshot.viewport.width}x${snapshot.viewport.height}; ${snapshot.layoutRules.length - skipped} explicit rule(s) checked, ${skipped} outside breakpoint.`;
-        if (snapshot.findings.length || !snapshot.layoutComplete) {
-          if (this.config.artifacts.screenshots === 'failure') await image(await page.screenshot(this.config.artifacts.masks), 'screenshot');
+        const review = snapshot.findings.length > 0 || !snapshot.layoutComplete;
+        const mode = this.config.artifacts.screenshots;
+        if (mode === 'all' || (review && mode === 'failure')) await capture();
+        if (review) {
           return { assertions: 0, unverified: 0, message: `${scope} ${snapshot.findings.length} layout candidate(s) require review.${snapshot.layoutComplete ? '' : ' Layout observation was incomplete; see limitations.'}`, outcome: 'inconclusive' };
         }
         return { ...verified, message: `${scope} No violation found by the supported geometry checks; not a complete visual review` };
       }
-      case 'screenshot': await image(await page.screenshot(this.config.artifacts.masks), 'screenshot'); return operation;
+      case 'screenshot': await capture(); return operation;
       case 'visual': {
         const root = await realpath(this.baselineRoot).catch(() => { throw new TestError('blocked', 'No manually approved baseline directory exists'); });
         const baseline = await realpath(safeChild(root, step.baseline)).catch(() => { throw new TestError('blocked', 'Approved baseline image is missing'); });

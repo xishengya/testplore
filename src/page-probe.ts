@@ -1,6 +1,9 @@
-import type { Assertion, Control, LayoutFinding, LayoutRule, LayoutRuleResult, Rect, Snapshot } from './contracts.js';
+import type { Assertion, Control, LayoutFinding, LayoutRule, LayoutRuleResult, Rect, ScrollPosition, Snapshot } from './contracts.js';
 
 export type ProbeInput =
+  | { op: 'revealed'; selectors: string[] }
+  | { op: 'scroll-plan'; limit: number }
+  | { op: 'scroll-to'; position: ScrollPosition }
   | { op: 'action'; selector: string; focus?: boolean; editable?: boolean }
   | { op: 'link'; selector: string }
   | { op: 'check'; assertion: Assertion }
@@ -49,6 +52,32 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
       if (/(hidden|clip|scroll|auto)/.test(s.overflowY)) { top = Math.max(top, p.y); bottom = Math.min(bottom, p.y + p.height); }
     }
     return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+  };
+  const inViewport = (element: Element, fragments: DOMRectList, t: number): boolean => {
+    if (!rendered(element)) return false;
+    const boxes = Array.from(fragments).filter(box => box.width > 0 && box.height > 0);
+    return boxes.length > 0 && boxes.every(box => {
+      const visible = clipped(element, box);
+      if (visible.width <= 0 || visible.height <= 0 || visible.x - box.x > t || visible.y - box.y > t ||
+          box.right - visible.x - visible.width > t || box.bottom - visible.y - visible.height > t) return false;
+      const style = getComputedStyle(element);
+      const scaleX = element instanceof HTMLElement && element.offsetWidth ? box.width / element.offsetWidth : 1;
+      const scaleY = element instanceof HTMLElement && element.offsetHeight ? box.height / element.offsetHeight : 1;
+      const radius = (value: string, size: number, scale: number): number => (Number.parseFloat(value) || 0) * (value.endsWith('%') ? size / 100 : scale);
+      const points: [number, number][] = [[visible.x + visible.width / 2, visible.y + visible.height / 2]];
+      const corners = [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius, style.borderBottomRightRadius];
+      // Rounded-corner cutouts are not painted or hit-testable parts of the element.
+      for (let corner = 0; corner < corners.length; corner++) {
+        const [rx = '0', ry = rx] = corners[corner]!.split(/\s+/);
+        const dx = Math.min(visible.width / 4, Math.max(1, radius(rx, box.width, scaleX) / 2));
+        const dy = Math.min(visible.height / 4, Math.max(1, radius(ry, box.height, scaleY) / 2));
+        points.push([corner % 2 ? visible.x + visible.width - dx : visible.x + dx, corner >= 2 ? visible.y + visible.height - dy : visible.y + dy]);
+      }
+      return points.every(([x, y]) => {
+        const hit = document.elementFromPoint(x, y);
+        return !!hit && (hit === element || element.contains(hit) || (style.pointerEvents === 'none' && hit.contains(element)));
+      });
+    });
   };
   const hitPoint = (element: Element): { x: number; y: number; hit: Element | null } | undefined => {
     let first: { x: number; y: number; hit: Element | null } | undefined;
@@ -183,6 +212,81 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
       };
       return { ok: true, value: { ...observation } };
     }
+    if (input.op === 'revealed') {
+      return { ok: true, value: input.selectors.filter(selector => {
+        const matches = query(selector);
+        if (matches.length !== 1) return false;
+        const fragments = matches[0]!.getClientRects();
+        return fragments.length <= 20 && inViewport(matches[0]!, fragments, 1);
+      }) };
+    }
+    if (input.op === 'scroll-to') {
+      const { selector, x, y } = input.position;
+      const target = selector ? document.querySelector(selector) : document.scrollingElement;
+      if (!target) return { ok: false, reason: 'Scroll target disappeared during screenshot sampling' };
+      target.scrollTo({ left: x, top: y, behavior: 'instant' });
+      await frame(); await frame();
+      return { ok: true, value: { selector, x: target.scrollLeft, y: target.scrollTop } };
+    }
+    if (input.op === 'scroll-plan') {
+      // Sample each visible scroll axis once before spending spare shots on intermediate positions.
+      type Move = { from: ScrollPosition; to: ScrollPosition };
+      const ends: Move[] = [], extra: Move[] = [];
+      const spans: { from: ScrollPosition; key: 'x' | 'y'; end: number; size: number }[] = [];
+      const root = document.scrollingElement;
+      const collect = (node: Element, page: boolean): void => {
+        const dx = node.scrollWidth - node.clientWidth, dy = node.scrollHeight - node.clientHeight;
+        if (dx <= 1 && dy <= 1) return;
+        const style = getComputedStyle(node);
+        const scrollable = (overflow: string) => /^(auto|scroll)$/.test(overflow) || (page && overflow === 'visible');
+        const horizontal = dx > 1 && scrollable(style.overflowX);
+        const vertical = dy > 1 && scrollable(style.overflowY);
+        if (!horizontal && !vertical) return;
+        if (!page) {
+          const visible = clipped(node, clientBox(node));
+          if (visible.width < 1 || visible.height < 1 || !rendered(node)) return;
+        }
+        const from = { selector: page ? undefined : uniqueSelector(node), x: node.scrollLeft, y: node.scrollTop };
+        const axis = (key: 'x' | 'y', end: number, size: number) => {
+          const far = Math.abs(from[key]) > Math.abs(end - from[key]) ? 0 : end;
+          ends.push({ from, to: { ...from, [key]: far } });
+          const near = far === 0 ? end : 0;
+          if (Math.abs(near - from[key]) > 1) extra.push({ from, to: { ...from, [key]: near } });
+          spans.push({ from, key, end: far, size });
+        };
+        if (horizontal) axis('x', style.direction === 'rtl' ? -dx : dx, node.clientWidth);
+        if (vertical) axis('y', dy, node.clientHeight);
+      };
+      if (root) collect(root, true);
+      const nodes = document.querySelectorAll('*');
+      for (let i = 0; i < Math.min(nodes.length, 15000) && ends.length < input.limit; i++) {
+        const node = nodes[i]!;
+        if (node !== root && node instanceof HTMLElement) collect(node, false);
+      }
+      const moves = [...ends, ...extra].slice(0, input.limit);
+      for (const { from, key, end, size } of spans) {
+        const distance = end - from[key];
+        const intervals = Math.min(input.limit - moves.length + 1, Math.ceil(Math.abs(distance) / Math.max(size, 1)));
+        for (let i = 1; i < intervals; i++) {
+          moves.push({ from, to: { ...from, [key]: from[key] + distance * i / intervals } });
+        }
+      }
+      // Only recheck controls with genuine initial clipping, never infer absence from a screenshot.
+      const selectors: string[] = [];
+      if (moves.length) {
+        const controls = document.querySelectorAll('button,a[href],input:not([type="hidden"]),select,textarea,[role="button"]');
+        for (let i = 0; i < Math.min(controls.length, 300) && selectors.length < 50; i++) {
+          const control = controls[i]!;
+          if (!rendered(control)) continue;
+          const clippedInitially = Array.from(control.getClientRects()).some(box => {
+            const visible = clipped(control, box);
+            return box.width - visible.width > 1 || box.height - visible.height > 1;
+          });
+          if (clippedInitially) selectors.push(uniqueSelector(control));
+        }
+      }
+      return { ok: true, value: { moves, selectors } };
+    }
     if (input.op === 'unmask') {
       document.getElementById(input.id)?.remove();
       return { ok: true, value: null };
@@ -297,32 +401,7 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
         case 'in-viewport': {
           const geometry = elements.map(element => ({ element, fragments: element.getClientRects() }));
           if (geometry.reduce((count, entry) => count + entry.fragments.length, 0) > 1000) return { ok: false, reason: 'Viewport assertion exceeds the 1000-fragment / 5000-hit-point limit' };
-          value = geometry.length > 0 && geometry.every(({ element, fragments }) => {
-            if (!rendered(element)) return false;
-            const boxes = Array.from(fragments).filter(box => box.width > 0 && box.height > 0);
-            return boxes.length > 0 && boxes.every(box => {
-              const visible = clipped(element, box), t = assertion.tolerance;
-              if (visible.width <= 0 || visible.height <= 0 || visible.x - box.x > t || visible.y - box.y > t ||
-                  box.right - visible.x - visible.width > t || box.bottom - visible.y - visible.height > t) return false;
-              const style = getComputedStyle(element);
-              const scaleX = element instanceof HTMLElement && element.offsetWidth ? box.width / element.offsetWidth : 1;
-              const scaleY = element instanceof HTMLElement && element.offsetHeight ? box.height / element.offsetHeight : 1;
-              const radius = (value: string, size: number, scale: number): number => (Number.parseFloat(value) || 0) * (value.endsWith('%') ? size / 100 : scale);
-              const points: [number, number][] = [[visible.x + visible.width / 2, visible.y + visible.height / 2]];
-              const corners = [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius, style.borderBottomRightRadius];
-              // Rounded-corner cutouts are not painted or hit-testable parts of the element.
-              for (let corner = 0; corner < corners.length; corner++) {
-                const [rx = '0', ry = rx] = corners[corner]!.split(/\s+/);
-                const dx = Math.min(visible.width / 4, Math.max(1, radius(rx, box.width, scaleX) / 2));
-                const dy = Math.min(visible.height / 4, Math.max(1, radius(ry, box.height, scaleY) / 2));
-                points.push([corner % 2 ? visible.x + visible.width - dx : visible.x + dx, corner >= 2 ? visible.y + visible.height - dy : visible.y + dy]);
-              }
-              return points.every(([x, y]) => {
-                const hit = document.elementFromPoint(x, y);
-                return !!hit && (hit === element || element.contains(hit) || (style.pointerEvents === 'none' && hit.contains(element)));
-              });
-            });
-          });
+          value = geometry.length > 0 && geometry.every(({ element, fragments }) => inViewport(element, fragments, assertion.tolerance));
           break;
         }
         case 'value': value = elements.some(element =>

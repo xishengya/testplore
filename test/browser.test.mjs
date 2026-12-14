@@ -700,7 +700,7 @@ test('background browser detects working, inert, covered, narrow and scope-block
       const client = new Client({ name: 'portable-test-client', version: '1.0.0' });
       try {
         await client.connect(transport);
-        assert.deepEqual(client.getServerVersion(), { name: 'testplore', version: '0.1.1' });
+        assert.deepEqual(client.getServerVersion(), { name: 'testplore', version: JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version });
         const tools = await client.listTools();
         assert.ok(tools.tools.some(tool => tool.name === 'start_test_run'));
         const description = await client.callTool({ name: 'describe_project', arguments: {} });

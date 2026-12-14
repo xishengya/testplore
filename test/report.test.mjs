@@ -228,7 +228,7 @@ test('writeReport keeps empty observed coverage explicit and never invents optio
   assert.deepEqual(JSON.parse(await readFile(join(directory, 'report.json'), 'utf8')).coverage.pages, []);
 }));
 
-test('writeReport escapes new coverage and layout fields, redacts their secrets, and does not create active links', async () => withTemp(async directory => {
+test('writeReport escapes new coverage and layout fields, redacts their secrets, and allows only generated navigation links', async () => withTemp(async directory => {
   const report = sampleReport();
   const attack = '<img src=x onerror=alert(1)> & "\' malicious';
   const escaped = '&lt;img src=x onerror=alert(1)&gt; &amp; &quot;&#39; malicious';
@@ -260,7 +260,8 @@ test('writeReport escapes new coverage and layout fields, redacts their secrets,
     assert.ok(!html.includes(secret));
     assert.ok(!json.includes(secret));
   }
-  assert.doesNotMatch(html, /<(?:img|svg|script)\b|(?:href|src)="/);
+  const withoutNavigation = html.replace(/href="#(?:group-(?:failed|blocked|inconclusive)|case-(?:directory|[0-2]))"/g, '');
+  assert.doesNotMatch(withoutNavigation, /<(?:img|svg|script)\b|(?:href|src)="/);
   assert.ok(html.includes("default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'"));
   assert.equal(report.coverage.pages[1].role, 'role-literal-secret');
 }));
@@ -432,4 +433,21 @@ test('comparePng refuses a baseline destination and finally removes its temporar
   assert.equal(await readFile(join(diff, 'sentinel'), 'utf8'), '保留');
   assert.deepEqual(await readFile(baseline), bytes);
   await noTemporaryFiles(directory);
+}));
+
+test('HTML links outcome groups to the correct viewport even for repeated case IDs', async () => withTemp(async directory => {
+  const report = sampleReport();
+  report.cases[0].outcome = 'passed';
+  report.cases[1].outcome = 'failed';
+  report.cases[1].id = report.cases[0].id;
+  report.cases[1].viewport.name = 'mobile';
+  await writeReport(report, directory);
+  const html = await readFile(join(directory, 'report.html'), 'utf8');
+  const nav = html.match(/<nav[^>]*>(.*?)<\/nav>/s)[1];
+  assert.match(nav, /id="group-failed".*href="#case-1".*mobile.*id="group-passed".*href="#case-0".*desktop/s);
+  assert.ok(html.includes('href="#group-failed"'));
+  assert.ok(!html.includes('href="#group-blocked"'));
+  for (const [, anchor] of html.matchAll(/href="#([^"]+)"/g)) {
+    assert.equal(html.split(`id="${anchor}"`).length, 2, anchor);
+  }
 }));

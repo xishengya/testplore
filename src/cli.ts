@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { version } from './version.js';
 import { parseArgs } from 'node:util';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -8,14 +9,14 @@ import { configSchema, planSchema, type TestPlan } from './contracts.js';
 import { TestEngine, loadConfig, defaultRunRoot } from './engine.js';
 import { serveMcp } from './mcp.js';
 
-const usage = `testplore 0.1.1 — 通用后台 Web 测试
+const usage = `testplore ${version} — 通用后台 Web 测试
 
 node dist/cli.js doctor
 node dist/cli.js schema --kind config|plan
 node dist/cli.js validate --config <project.json> [--plan <plan.json>]
 node dist/cli.js inspect --config <project.json> --url <path> [--role <name>] [--viewport <name>]
 node dist/cli.js run --config <project.json> --plan <plan.json> [--case <id>]
-node dist/cli.js status --config <project.json> --run <id>
+node dist/cli.js status --config <project.json> --run <id> [--summary]
 node dist/cli.js purge --config <project.json> --run <id> --yes
 node dist/cli.js mcp --config <project.json>
 
@@ -27,14 +28,15 @@ node dist/cli.js mcp --config <project.json>
 async function main(): Promise<void> {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
     config: { type: 'string' }, plan: { type: 'string' }, url: { type: 'string' }, role: { type: 'string' }, viewport: { type: 'string' },
-    run: { type: 'string' }, case: { type: 'string' }, kind: { type: 'string' }, yes: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }
+    summary: { type: 'boolean' }, run: { type: 'string' }, case: { type: 'string' }, kind: { type: 'string' }, yes: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }
   } });
   const command = positionals[0];
   const output = (value: unknown) => process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
   if (!command || command === 'help' || values.help) { process.stdout.write(usage); return; }
+  if (values.summary && command !== 'status') throw new Error('--summary requires status');
   if (command === 'doctor') {
     const executable = await findBrowser(process.env.TESTPLORE_BROWSER);
-    output({ node: process.version, browser: executable ?? null, ready: Boolean(executable), protocol: 'CDP', headlessOnly: true, defaultRunRoot, runtimeDependencies: ['Node.js >=22.12', 'Chromium or Edge installed separately'], note: 'Does not launch a browser or connect to a target.' });
+    output({ version, node: process.version, browser: executable ?? null, ready: Boolean(executable), protocol: 'CDP', headlessOnly: true, defaultRunRoot, runtimeDependencies: ['Node.js >=22.12', 'Chromium or Edge installed separately'], note: 'Does not launch a browser or connect to a target.' });
     if (!executable) process.exitCode = 2;
     return;
   }
@@ -53,7 +55,7 @@ async function main(): Promise<void> {
   }
   if (command === 'status' || command === 'purge') {
     if (!values.run) throw new Error('--run is required');
-    if (command === 'status') output(await engine.get(values.run));
+    if (command === 'status') output(values.summary ? await engine.summary(values.run) : await engine.get(values.run));
     else { await engine.purge(values.run, values.yes === true); output({ removed: values.run }); }
     return;
   }

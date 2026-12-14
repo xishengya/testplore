@@ -10,5 +10,5 @@
     { "name": "desktop", "width": 1440, "height": 900 },
     { "name": "mobile", "width": 390, "height": 844 }
   ],
-  "artifacts": { "screenshots": "failure", "masks": [] }
+  "artifacts": { "screenshots": "failure", "masks": [], "maxScrollShots": 4 }
 }
