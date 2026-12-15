@@ -10,5 +10,7 @@
     { "name": "desktop", "width": 1440, "height": 900 },
     { "name": "mobile", "width": 390, "height": 844 }
   ],
+  "stability": { "quietMs": 150, "timeoutMs": 1500, "busySelectors": [] },
+  "retainedRuns": 8,
   "artifacts": { "screenshots": "failure", "masks": [], "maxScrollShots": 4 }
 }

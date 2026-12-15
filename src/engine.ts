@@ -55,6 +55,10 @@ export class TestEngine {
       cases += names.length;
       steps += names.length * test.steps.length;
       for (const step of test.steps) {
+        if (step.type === 'waitForStable') {
+          const timeout = step.timeoutMs ?? this.config.stability.timeoutMs;
+          if ((step.quietMs ?? this.config.stability.quietMs) >= timeout || timeout > this.config.limits.runTimeoutMs) throw new TestError('blocked', 'Invalid stability window or run budget');
+        }
         if (step.type === 'navigate') this.policy.resolve(step.url);
         if (step.type === 'wait' && step.timeoutMs > this.config.limits.runTimeoutMs) throw new TestError('blocked', 'Terminal wait exceeds the authorized run time budget');
         if (step.type === 'api') {
@@ -75,6 +79,19 @@ export class TestEngine {
     if (cases > this.config.limits.maxCases || steps > this.config.limits.maxSteps) throw new TestError('blocked', 'Plan exceeds the configured case or step budget');
     return plan;
   }
+  planWarnings(plan: TestPlan): string[] {
+    return plan.cases.flatMap(test => {
+      const warnings: string[] = [];
+      if (!test.steps.some(step => ['assert', 'wait', 'reject', 'api', 'link', 'visual'].includes(step.type) ||
+          (step.type === 'layout' && step.rules?.length) || ((step.type === 'click' || step.type === 'press') && step.expect))) {
+        warnings.push(`${test.id}: no explicit acceptance check. Observations alone cannot establish business correctness.`);
+      }
+      for (const [i, step] of test.steps.entries()) {
+        if (step.type === 'api' && !step.jsonChecks.length) warnings.push(`${test.id} step ${i}: HTTP status only. No response content check.`);
+      }
+      return warnings;
+    });
+  }
   start(raw: unknown): { id: string; state: string; plannedCases: number } {
     if (this.active) throw new TestError('blocked', 'A run is already active; cancel it or wait before starting another');
     const plan = this.validatePlan(raw);
@@ -88,24 +105,33 @@ export class TestEngine {
     const controller = new AbortController();
     this.active = true;
     const done = this.execute(plan, report, controller).finally(() => { this.active = false; });
+    while (this.jobs.size >= this.config.retainedRuns) this.jobs.delete(this.jobs.keys().next().value!);
     this.jobs.set(id, { plan, report, controller, done });
-    void done.catch(() => undefined);
+    void done.catch(() => {
+      report.state = 'completed';
+      report.outcome = 'blocked';
+      report.error = 'Run finalization failed. Reports may be incomplete.';
+      report.finishedAt = new Date().toISOString();
+    });
     return { id, state: 'queued', plannedCases };
   }
   replay(id: string, caseId: string): { id: string; state: string; plannedCases: number } {
     const job = this.jobs.get(id);
     const test = job?.plan.cases.find(item => item.id === caseId);
-    if (!test) throw new TestError('blocked', 'Replay requires a case from this service session; after restart use the original plan file with the CLI');
+    if (!test) throw new TestError('blocked', 'Replay requires a case retained in this service session; after restart use the original plan file with the CLI');
     return this.start({ version: 1, title: `Replay: ${test.title}`, cases: [test] });
   }
   async wait(id: string): Promise<RunReport> {
     const job = this.jobs.get(id);
-    if (!job) throw new TestError('blocked', 'Unknown run id');
+    if (!job) return this.get(id);
     return redact(await job.done, this.secrets);
   }
   private async readRun(id: string): Promise<RunReport> {
     this.validateId(id);
-    return this.jobs.get(id)?.report ?? JSON.parse(await readFile(path.join(this.runRoot, id, 'report.json'), 'utf8'));
+    const current = this.jobs.get(id)?.report;
+    if (!current) return JSON.parse(await readFile(path.join(this.runRoot, id, 'report.json'), 'utf8'));
+    if (current.state === 'running' || current.state === 'queued') return { ...current, outcome: undefined };
+    return current;
   }
   async get(id: string): Promise<RunReport> {
     return redact(await this.readRun(id), this.secrets);
@@ -183,7 +209,7 @@ export class TestEngine {
       proxy = new ScopeProxy(this.policy);
       await proxy.start();
       report.cleanup = { browserClosed: false, temporaryProfilesRemoved: false };
-      browser = await Browser.launch({ executable: this.config.browser.executable, timeoutMs: this.config.browser.timeoutMs, runDir: profiles, proxyUrl: proxy.url, spkiPins: pins, requestAllowed: this.policy.check, maxRequests: this.config.limits.maxRequests, signal: controller.signal });
+      browser = await Browser.launch({ overflowTolerance: this.config.layout.overflowTolerance, stability: this.config.stability, ignoreSelectors: this.config.layout.ignoreSelectors, executable: this.config.browser.executable, timeoutMs: this.config.browser.timeoutMs, runDir: profiles, proxyUrl: proxy.url, spkiPins: pins, requestAllowed: this.policy.check, maxRequests: this.config.limits.maxRequests, signal: controller.signal });
       for (const test of plan.cases) {
         const role = this.config.roles.find(item => item.name === (test.role ?? this.config.roles[0]!.name))!;
         const viewports = this.config.viewports.filter(viewport => !test.viewports || test.viewports.includes(viewport.name));
@@ -292,11 +318,11 @@ export class TestEngine {
         catch { report.cleanup.temporaryProfilesRemoved = false; report.limitations.push('Temporary browser profile removal failed.'); }
       }
       if (!report.cleanup.browserClosed || !report.cleanup.temporaryProfilesRemoved) report.outcome = report.outcome === 'failed' ? 'failed' : 'blocked';
-      report.state = report.outcome === 'cancelled' ? 'cancelled' : 'completed';
-      report.finishedAt = new Date().toISOString();
-      report.limitations = [...new Set(report.limitations)];
+      const final: RunReport = { ...report, state: report.outcome === 'cancelled' ? 'cancelled' : 'completed', finishedAt: new Date().toISOString() };
+      final.limitations = [...new Set(report.limitations)];
       await mkdir(dir, { recursive: true, mode: 0o700 });
-      await writeReport(report, dir, this.secrets);
+      await writeReport(final, dir, this.secrets);
+      Object.assign(report, final);
     }
     return report;
   }
@@ -306,7 +332,12 @@ export class TestEngine {
     const capture = async () => {
       const { maxScrollShots, masks } = this.config.artifacts;
       await image(await page.screenshot(masks), 'screenshot');
-      await page.scrollScreenshots(maxScrollShots, masks, async (data, position) => { await image(data, 'screenshot', position); });
+      let candidates = 0;
+      const stable = await page.scrollScreenshots(maxScrollShots, masks, async (data, position) => {
+        candidates += position.findings?.length ?? 0;
+        await image(data, 'screenshot', position);
+      });
+      return { stable, candidates };
     };
     switch (step.type) {
       case 'navigate': await page.goto(this.policy.resolve(step.url)); return operation;
@@ -340,6 +371,12 @@ export class TestEngine {
       case 'hover': await page.hover(step.selector); return operation;
       case 'scroll': await page.scroll(step.deltaY, step.selector, step.deltaX); return operation;
       case 'resize': await page.resize(step.width, step.height); return operation;
+      case 'waitForStable': {
+        const state = await page.waitForStable(step);
+        return state.settled && !state.truncated
+          ? { ...operation, message: `Rendering stable after ${state.elapsedMs}ms` }
+          : { ...operation, outcome: 'inconclusive', message: `Stability incomplete: ${state.reasons.join(', ') || 'sample limit'}` };
+      }
       case 'inspect': await observe(await page.snapshot(this.config.layout)); return { ...operation, message: 'Page inventory recorded; coverage limited to observed surfaces' };
       case 'layout': {
         const snapshot = await page.snapshot({ ...this.config.layout, rules: step.rules });
@@ -348,19 +385,31 @@ export class TestEngine {
         const scope = `Viewport ${snapshot.viewport.width}x${snapshot.viewport.height}; ${snapshot.layoutRules.length - skipped} explicit rule(s) checked, ${skipped} outside breakpoint.`;
         const review = snapshot.findings.length > 0 || !snapshot.layoutComplete;
         const mode = this.config.artifacts.screenshots;
-        if (mode === 'all' || (review && mode === 'failure')) await capture();
+        const sampled = mode === 'all' || (review && mode === 'failure');
+        if (sampled) {
+          const scan = await capture();
+          if (!scan.stable || scan.candidates) return { ...operation, outcome: 'inconclusive', message: scope + ` ${scan.candidates} scroll candidate(s). ${scan.stable ? 'Review screenshots.' : 'Scroll evidence incomplete.'}` };
+        }
         if (review) {
           return { assertions: 0, unverified: 0, message: `${scope} ${snapshot.findings.length} layout candidate(s) require review.${snapshot.layoutComplete ? '' : ' Layout observation was incomplete; see limitations.'}`, outcome: 'inconclusive' };
         }
         return { ...verified, message: `${scope} No violation found by the supported geometry checks; not a complete visual review` };
       }
-      case 'screenshot': await capture(); return operation;
+      case 'screenshot': {
+        const state = await page.waitForStable();
+        const sampled = await capture();
+        if (sampled.candidates) return { ...operation, outcome: 'inconclusive', message: `${sampled.candidates} scroll candidate(s) require review.` };
+        return state.settled && !state.truncated && sampled.stable ? operation
+          : { ...operation, outcome: 'inconclusive', message: 'Screenshot stability incomplete: ' + (state.reasons.join(', ') || 'sampling limit or unstable scroll position') };
+      }
       case 'visual': {
         const root = await realpath(this.baselineRoot).catch(() => { throw new TestError('blocked', 'No manually approved baseline directory exists'); });
         const baseline = await realpath(safeChild(root, step.baseline)).catch(() => { throw new TestError('blocked', 'Approved baseline image is missing'); });
         if (path.relative(root, baseline).startsWith('..')) throw new TestError('blocked', 'Baseline path leaves the approved directory');
+        const state = await page.waitForStable();
         const buffer = await page.screenshot(this.config.artifacts.masks);
         await image(buffer, 'screenshot');
+        if (!state.settled || state.truncated) return { ...operation, outcome: 'inconclusive', message: 'Baseline comparison skipped because rendering stability could not be established.' };
         const temporary = path.join(runDir, `diff-${randomUUID()}.png`);
         try {
           const comparison = await comparePng(buffer, baseline, temporary, step.maxDifference);

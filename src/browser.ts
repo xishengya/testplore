@@ -4,10 +4,13 @@ import { constants, rmSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { CdpConnection, type CdpParams } from './cdp.js';
-import { TestError, layoutRuleSchema, type LayoutRule, type Assertion, type NetworkEntry, type Snapshot, type ScrollPosition, type Viewport, type RejectionStep, type RejectionObservation, type Outcome, type Step } from './contracts.js';
+import { TestError, layoutRuleSchema, type LayoutRule, type Assertion, type NetworkEntry, type Snapshot, type LayoutFinding, type Stability, type ProjectConfig, type ScrollPosition, type Viewport, type RejectionStep, type RejectionObservation, type Outcome, type Step } from './contracts.js';
 import { apiProbe, pageProbe, type ApiProbeInput, type ProbeInput, type ProbeResult, type FeedbackObservation } from './page-probe.js';
 
 export interface LaunchOptions {
+  stability?: ProjectConfig['stability'];
+  ignoreSelectors?: string[];
+  overflowTolerance?: number;
   executable?: string;
   timeoutMs: number;
   runDir: string;
@@ -562,11 +565,17 @@ export class BrowserPage {
     this.noteLimitation('Viewports emulate CSS dimensions, not a physical mobile device, touch input, or mobile user agent.');
   }
 
+  async waitForStable(overrides: { quietMs?: number; timeoutMs?: number } = {}, ignoreSelectors = this.owner.options.ignoreSelectors ?? []): Promise<Stability> {
+    const defaults = this.owner.options.stability ?? { quietMs: 150, timeoutMs: 1500, busySelectors: [] };
+    const options = { ...defaults, quietMs: overrides.quietMs ?? defaults.quietMs, timeoutMs: overrides.timeoutMs ?? defaults.timeoutMs };
+    return this.probe<Stability>({ op: 'stable', options, ignoreSelectors }, options.timeoutMs + 700);
+  }
+
   async snapshot(options: { ignoreSelectors?: string[]; overflowTolerance?: number; rules?: LayoutRule[] } = {}): Promise<Snapshot> {
     const tolerance = options.overflowTolerance ?? 2;
     if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 50) throw new TestError('blocked', 'Invalid overflow tolerance');
     const rules = layoutRuleSchema.array().max(30).parse(options.rules ?? []);
-    const snapshot = await this.probe<Snapshot>({ op: 'snapshot', ignoreSelectors: options.ignoreSelectors ?? [], overflowTolerance: tolerance, rules, settleTimeoutMs: Math.min(1500, Math.max(250, this.owner.options.timeoutMs - 700)) });
+    const snapshot = await this.probe<Snapshot>({ op: 'snapshot', ignoreSelectors: options.ignoreSelectors ?? [], overflowTolerance: tolerance, rules, stability: await this.waitForStable({}, options.ignoreSelectors) });
     snapshot.limitations = Array.from(new Set([...snapshot.limitations, ...this.limitations]));
     return snapshot;
   }
@@ -745,23 +754,54 @@ export class BrowserPage {
     }
   }
 
-  async scrollScreenshots(limit: number, masks: string[], save: (data: Buffer, position: ScrollPosition) => Promise<void>): Promise<void> {
-    if (!limit) return;
-    const { moves, selectors } = await this.probe<{ moves: { from: ScrollPosition; to: ScrollPosition }[]; selectors: string[] }>({ op: 'scroll-plan', limit });
+  async scrollScreenshots(limit: number, masks: string[], save: (data: Buffer, position: ScrollPosition) => Promise<void>): Promise<boolean> {
+    if (!limit) return true;
+    type Move = { from: ScrollPosition; to: ScrollPosition };
+    const plan = () => this.probe<{ moves: Move[]; selectors: string[] }>({ op: 'scroll-plan', limit, ignoreSelectors: this.owner.options.ignoreSelectors ?? [] });
+    const initial = await plan();
     const move = (position: ScrollPosition) => this.probe<ScrollPosition>({ op: 'scroll-to', position });
     const same = (a: ScrollPosition, b: ScrollPosition) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1;
-    for (const { from, to } of moves) {
-      try {
-        const actual = await move(to);
-        if (!same(from, actual)) {
-          if (selectors.length) actual.revealedSelectors = await this.probe<string[]>({ op: 'revealed', selectors });
-          await save(await this.screenshot(masks), actual);
+    const discovered = new Set(initial.moves.map(item => item.from.selector));
+    let remaining = limit, stable = true;
+    const visit = async (moves: Move[], selectors: string[], ancestors: ScrollPosition[]) => {
+      for (const { from, to } of moves) {
+        if (!remaining) break;
+        remaining--;
+        try {
+          const actual = await move(to);
+          if (same(from, actual)) {
+            this.noteLimitation('A planned scroll position could not be reached. Check snapping or dynamic content.');
+            stable = false;
+            continue;
+          }
+          const stability = await this.waitForStable();
+          const ready = stability.settled && !stability.truncated;
+          stable &&= ready;
+          const revealedSelectors = ready && selectors.length
+            ? await this.probe<string[]>({ op: 'revealed', selectors }) : [];
+          const sample = ready ? await this.probe<{ findings: LayoutFinding[]; complete: boolean }>({
+            op: 'snapshot', sampleOnly: true, ignoreSelectors: this.owner.options.ignoreSelectors ?? [],
+            overflowTolerance: this.owner.options.overflowTolerance ?? 2, rules: [], stability
+          }) : undefined;
+          if (sample && !sample.complete) stable = false;
+          await save(await this.screenshot(masks), { ...actual, ancestors, stability, revealedSelectors, findings: sample?.findings });
+          // Inner panes may only exist or intersect the viewport after moving an outer pane.
+          if (ready && remaining && ancestors.length < 2) {
+            const next = await plan();
+            const nested = next.moves.filter(item => item.from.selector && !discovered.has(item.from.selector));
+            for (const item of nested) discovered.add(item.from.selector);
+            if (nested.length) await visit(nested, [...new Set([...selectors, ...next.selectors])].slice(0, 50), [...ancestors, actual]);
+          }
+        } finally {
+          if (!same(from, await move(from))) throw new TestError('blocked', 'Could not restore the original scroll position after screenshot sampling');
         }
-      } finally {
-        if (!same(from, await move(from))) throw new TestError('blocked', 'Could not restore the original scroll position after screenshot sampling');
       }
-    }
-    if (moves.length) this.noteLimitation('Scroll screenshots sample selected positions only. Missing content in one viewport is not evidence of a display defect.');
+    };
+    await visit(initial.moves, initial.selectors, []);
+    if (initial.moves.length) this.noteLimitation('滚动补拍仅覆盖记录的位置。未检出的控件仍需复核，不能据此判定缺失。');
+    if (!remaining) this.noteLimitation('滚动补拍已用完本步预算，其他位置可能未检查。');
+    if (!stable) this.noteLimitation('部分滚动位置未能到达或内容未稳定，请复核对应截图。');
+    return stable;
   }
 
   async screenshot(masks: string[] = []): Promise<Buffer> {

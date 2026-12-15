@@ -51,7 +51,7 @@ async function main(): Promise<void> {
   if (command === 'mcp') { await serveMcp(engine); return; }
   if (command === 'validate') {
     const plan = values.plan ? engine.validatePlan(JSON.parse(await readFile(values.plan, 'utf8'))) : undefined;
-    output({ valid: true, project: config.name, cases: plan?.cases.length ?? 0, allowedOrigins: [...engine.policy.origins] }); return;
+    output({ valid: true, warnings: plan ? engine.planWarnings(plan) : [], project: config.name, cases: plan?.cases.length ?? 0, allowedOrigins: [...engine.policy.origins] }); return;
   }
   if (command === 'status' || command === 'purge') {
     if (!values.run) throw new Error('--run is required');

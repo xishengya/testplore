@@ -1,13 +1,14 @@
-import type { Assertion, Control, LayoutFinding, LayoutRule, LayoutRuleResult, Rect, ScrollPosition, Snapshot } from './contracts.js';
+import type { Assertion, Control, LayoutFinding, LayoutRule, LayoutRuleResult, Rect, ScrollPosition, Snapshot, Stability, ProjectConfig } from './contracts.js';
 
 export type ProbeInput =
+  | { op: 'stable'; options: ProjectConfig['stability']; ignoreSelectors: string[] }
   | { op: 'revealed'; selectors: string[] }
-  | { op: 'scroll-plan'; limit: number }
+  | { op: 'scroll-plan'; limit: number; ignoreSelectors: string[] }
   | { op: 'scroll-to'; position: ScrollPosition }
   | { op: 'action'; selector: string; focus?: boolean; editable?: boolean }
   | { op: 'link'; selector: string }
   | { op: 'check'; assertion: Assertion }
-  | { op: 'snapshot'; ignoreSelectors: string[]; overflowTolerance: number; rules: LayoutRule[]; settleTimeoutMs: number }
+  | { op: 'snapshot'; sampleOnly?: boolean; ignoreSelectors: string[]; overflowTolerance: number; rules: LayoutRule[]; stability: Stability }
   | { op: 'mask'; selectors: string[]; id: string }
   | { op: 'unmask'; id: string }
   | { op: 'feedback-start'; id: string; selector: string; contains: string; timeoutMs: number }
@@ -212,6 +213,47 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
       };
       return { ok: true, value: { ...observation } };
     }
+    if (input.op === 'stable') {
+      const { timeoutMs, quietMs, busySelectors } = input.options;
+      const started = performance.now();
+      let since = started, previous = '', truncated = false;
+      const ignored = (element: Element) => input.ignoreSelectors.some(selector => element.closest(selector));
+      const onScreen = (element: Element) => {
+        if (ignored(element) || !rendered(element)) return false;
+        const visible = clipped(element, rect(element));
+        return visible.width > 0 && visible.height > 0;
+      };
+      const observer = new MutationObserver(records => {
+        if (records.some(record => {
+          const target = record.target instanceof Element ? record.target : record.target.parentElement;
+          return target && !ignored(target);
+        })) since = performance.now();
+      });
+      observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['src', 'srcset', 'class', 'style', 'hidden', 'aria-busy'] });
+      try {
+        const reasons: string[] = [];
+        do {
+          await frame();
+          reasons.length = 0;
+          const targets = query('body,th,td,h1,h2,h3,h4,button,input,select,[role],aside,img,video,canvas');
+          const images = document.images;
+          truncated ||= targets.length > 1000 || images.length > 300;
+          const sample = JSON.stringify([innerWidth, innerHeight, scrollX, scrollY, document.documentElement.scrollWidth, document.documentElement.scrollHeight,
+            ...targets.slice(0, 1000).filter(element => !ignored(element)).map(rect)]);
+          if (previous !== sample) { previous = sample; since = performance.now(); }
+          if (document.readyState === 'loading') reasons.push('document');
+          if (document.fonts.status !== 'loaded') reasons.push('fonts');
+          for (let i = 0; i < Math.min(images.length, 300); i++) {
+            const img = images[i]!;
+            if (!img.complete && onScreen(img)) { reasons.push('images'); break; }
+          }
+          if (['[aria-busy="true"]', ...busySelectors].some(selector => query(selector).some(onScreen))) reasons.push('busy');
+          if (reasons.length) since = performance.now();
+          if (performance.now() - since < quietMs) reasons.push('quiet-window');
+        } while (reasons.length && performance.now() - started < timeoutMs);
+        return { ok: true, value: { settled: !reasons.length, reasons, elapsedMs: Math.round(performance.now() - started), truncated } };
+      } finally { observer.disconnect(); }
+    }
     if (input.op === 'revealed') {
       return { ok: true, value: input.selectors.filter(selector => {
         const matches = query(selector);
@@ -222,7 +264,8 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
     }
     if (input.op === 'scroll-to') {
       const { selector, x, y } = input.position;
-      const target = selector ? document.querySelector(selector) : document.scrollingElement;
+      const matches = selector ? query(selector) : [document.scrollingElement];
+      const target = matches.length === 1 ? matches[0] : null;
       if (!target) return { ok: false, reason: 'Scroll target disappeared during screenshot sampling' };
       target.scrollTo({ left: x, top: y, behavior: 'instant' });
       await frame(); await frame();
@@ -243,6 +286,7 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
         const vertical = dy > 1 && scrollable(style.overflowY);
         if (!horizontal && !vertical) return;
         if (!page) {
+          if (input.ignoreSelectors.some(selector => node.closest(selector))) return;
           const visible = clipped(node, clientBox(node));
           if (visible.width < 1 || visible.height < 1 || !rendered(node)) return;
         }
@@ -254,6 +298,7 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
           if (Math.abs(near - from[key]) > 1) extra.push({ from, to: { ...from, [key]: near } });
           spans.push({ from, key, end: far, size });
         };
+        if (horizontal && vertical) extra.push({ from, to: { ...from, x: style.direction === 'rtl' ? -dx : dx, y: dy } });
         if (horizontal) axis('x', style.direction === 'rtl' ? -dx : dx, node.clientWidth);
         if (vertical) axis('y', dy, node.clientHeight);
       };
@@ -266,7 +311,7 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
       const moves = [...ends, ...extra].slice(0, input.limit);
       for (const { from, key, end, size } of spans) {
         const distance = end - from[key];
-        const intervals = Math.min(input.limit - moves.length + 1, Math.ceil(Math.abs(distance) / Math.max(size, 1)));
+        const intervals = Math.min(input.limit - moves.length + 1, Math.ceil(Math.abs(distance) / Math.max(size * 0.85, 1)));
         for (let i = 1; i < intervals; i++) {
           moves.push({ from, to: { ...from, [key]: from[key] + distance * i / intervals } });
         }
@@ -277,7 +322,7 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
         const controls = document.querySelectorAll('button,a[href],input:not([type="hidden"]),select,textarea,[role="button"]');
         for (let i = 0; i < Math.min(controls.length, 300) && selectors.length < 50; i++) {
           const control = controls[i]!;
-          if (!rendered(control)) continue;
+          if (!rendered(control) || input.ignoreSelectors.some(selector => control.closest(selector))) continue;
           const clippedInitially = Array.from(control.getClientRects()).some(box => {
             const visible = clipped(control, box);
             return box.width - visible.width > 1 || box.height - visible.height > 1;
@@ -418,20 +463,10 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
       'Input values and editable text are omitted; URLs omit query/fragment; control names are limited to 200 characters.',
       'Screenshot masking covers main/open-shadow password fields and entire frames; closed-shadow secrets cannot be inspected.'
     ];
-    let layoutComplete = true, settled = false, previousSample = '';
-    const settleStarted = performance.now();
-    let stableSince = settleStarted;
-    while (performance.now() - settleStarted < input.settleTimeoutMs) {
-      await frame();
-      const targets = query('body,th,td,h1,h2,h3,h4,button,input,select,[role],aside');
-      if (targets.length > 1000) layoutComplete = false;
-      const sample = JSON.stringify([innerWidth, innerHeight, document.documentElement.scrollWidth, document.documentElement.scrollHeight,
-        ...targets.slice(0, 1000).map(element => { const r = rect(element); return [r.x, r.y, r.width, r.height]; })]);
-      if (sample !== previousSample) { previousSample = sample; stableSince = performance.now(); }
-      if (performance.now() - stableSince >= 150 && document.fonts.status === 'loaded') { settled = true; break; }
-    }
-    if (!settled) { layoutComplete = false; limitations.push('Layout did not settle within the observation budget; measurements may be transient.'); }
-    if (!layoutComplete && settled) limitations.push('Layout stabilization sampled only the first 1000 relevant elements.');
+    const stability = input.stability;
+    let layoutComplete = stability.settled && !stability.truncated;
+    if (!stability.settled) limitations.push('Layout did not settle within the observation budget: ' + stability.reasons.join(', '));
+    if (stability.truncated) limitations.push('Layout stabilization sampled only the first 1000 relevant elements and 300 images.');
     const viewport = { width: innerWidth, height: innerHeight }, scroll = { x: scrollX, y: scrollY };
     const layoutRules: LayoutRuleResult[] = [];
     const allNodes = document.querySelectorAll('*');
@@ -467,6 +502,20 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
     for (const element of elements) {
       if (ignored(element) || !rendered(element)) continue;
       const style = getComputedStyle(element);
+      const bounds = rect(element), visible = clipped(element, bounds);
+      if (visible.width > 0 && visible.height > 0) {
+        if (element instanceof HTMLImageElement && (element.currentSrc || element.getAttribute('src')?.trim() || element.srcset)) {
+          if (!element.complete) layoutComplete = false;
+          else if (!element.naturalWidth) add({ kind: 'broken-image', severity: 'candidate', selector: uniqueSelector(element), rect: bounds, message: 'Visible image finished loading without usable image dimensions.' });
+        }
+        // Only flag plain text clipped by its own box. Ellipses and line clamps can be intentional.
+        if (!element.childElementCount && !element.matches('input,textarea,select,[contenteditable]') &&
+            element.textContent?.trim() && style.textOverflow !== 'ellipsis' && style.webkitLineClamp === 'none' &&
+            ((/^(hidden|clip)$/.test(style.overflowX) && element.scrollWidth > element.clientWidth + tolerance) ||
+             (/^(hidden|clip)$/.test(style.overflowY) && element.scrollHeight > element.clientHeight + tolerance))) {
+          add({ kind: 'clipped-text', severity: 'candidate', selector: uniqueSelector(element), rect: bounds, message: 'Text exceeds a non-scrollable clipping box. Review intentional truncation.' });
+        }
+      }
       if (style.position === 'fixed' || element.matches('dialog[open],[role="dialog"],[aria-modal="true"]')) {
         const r = rect(element);
         if (r.x < -tolerance || r.y < -tolerance || r.x + r.width > innerWidth + tolerance || r.y + r.height > innerHeight + tolerance) add({ kind: 'viewport-overflow', severity: 'candidate', selector: uniqueSelector(element), message: 'Fixed element or dialog extends beyond the viewport; review intended behavior.', rect: r });
@@ -487,8 +536,33 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
         }
       }
       if (control.disabled) continue;
+      // A hidden/clip ancestor has no user scrollbar on that axis.
+      const box = control.rect;
+      if (box.x < innerWidth && box.y < innerHeight && box.x + box.width > 0 && box.y + box.height > 0) {
+        for (let parent = element.parentElement; parent && parent !== document.scrollingElement; parent = parent.parentElement) {
+          const style = getComputedStyle(parent);
+          const clipX = /^(hidden|clip)$/.test(style.overflowX);
+          const clipY = /^(hidden|clip)$/.test(style.overflowY);
+          if (!clipX && !clipY) {
+            if (/auto|scroll/.test(style.overflow)) break;
+            continue;
+          }
+          const area = clientBox(parent);
+          if ((clipX && (box.x < area.x - tolerance || box.x + box.width > area.x + area.width + tolerance)) ||
+              (clipY && (box.y < area.y - tolerance || box.y + box.height > area.y + area.height + tolerance))) {
+            add({ kind: 'clipped-control', severity: 'candidate', selector: control.selector, relatedSelector: uniqueSelector(parent), rect: box, relatedRect: area, message: 'Control extends beyond an ancestor with hidden or clipped overflow. Check alternate access and intentional masking.' });
+            break;
+          }
+          // An inner scroller can legitimately place controls beyond its outer frame.
+          if (/auto|scroll/.test(style.overflow)) break;
+        }
+      }
       const point = hitPoint(element);
-      if (point?.hit && !ignored(point.hit) && point.hit !== element && !element.contains(point.hit)) add({ kind: 'covered-control', severity: 'candidate', selector: control.selector, message: 'A currently viewport-visible control is covered at its center; review intentional overlays.', rect: control.rect });
+      if (point?.hit && !ignored(point.hit) && point.hit !== element && !element.contains(point.hit)) add({ kind: 'covered-control', severity: 'candidate', selector: control.selector, relatedSelector: uniqueSelector(point.hit), relatedRect: rect(point.hit), message: 'A currently viewport-visible control is covered at its center; review intentional overlays.', rect: control.rect });
+    }
+    if (input.sampleOnly) {
+      const relevant = findings.filter(f => ['broken-image', 'clipped-text', 'clipped-control', 'covered-control'].includes(f.kind));
+      return { ok: true, value: { findings: relevant, complete: layoutComplete && findings.length < 300 } };
     }
     for (const rule of input.rules) {
       const result: LayoutRuleResult = { kind: rule.kind, first: rule.first, second: rule.second, outcome: 'matched' };
@@ -602,7 +676,7 @@ export async function pageProbe(input: ProbeInput): Promise<ProbeResult<unknown>
     if (findings.length === 300) { layoutComplete = false; limitations.push('Layout findings limited to 300.'); }
     if (elements.some(element => element.shadowRoot)) limitations.push('Open shadow roots were detected but are not traversed by the snapshot.');
     if (elements.some(element => element.matches('iframe,frame,canvas'))) limitations.push('Frame or canvas surfaces were detected; their contents are not represented as controls.');
-    const snapshot: Snapshot = { url: safeUrl(location.href), title: document.title.slice(0, 300), text: collected.slice(0, 6000), controls, links: links.slice(0, 300), findings, limitations, viewport, scroll, layoutComplete, layoutRules };
+    const snapshot: Snapshot = { stability, url: safeUrl(location.href), title: document.title.slice(0, 300), text: collected.slice(0, 6000), controls, links: links.slice(0, 300), findings, limitations, viewport, scroll, layoutComplete, layoutRules };
     return { ok: true, value: snapshot };
   } catch {
     return { ok: false, reason: 'DOM probe failed: invalid CSS, unsupported surface, or changing document' };

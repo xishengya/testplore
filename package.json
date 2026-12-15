@@ -1,6 +1,6 @@
 {
   "name": "testplore",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Agent-neutral background Web testing with direct CDP, MCP and CLI",
   "type": "module",
   "private": true,

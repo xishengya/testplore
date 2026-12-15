@@ -160,7 +160,17 @@ function renderHtml(report: RunReport, artifacts: ArtifactView[]): string {
 <h4>网络时间线</h4><p class="muted">仅列请求元数据，不记录请求 body / header；URL 敏感参数已脱敏。</p>
 ${item.network.length ? `<div class="table-scroll"><table><thead><tr><th>时间 / ID</th><th>方法</th><th>URL</th><th>HTTP 状态</th><th>拦截 / 错误</th></tr></thead><tbody>${[...item.network].sort((a, b) => a.at.localeCompare(b.at)).map(entry => `<tr><td>${escapeHtml(entry.at)} / ${escapeHtml(entry.id)}</td><td>${escapeHtml(entry.method)}</td><td><code>${escapeHtml(entry.url)}</code></td><td>${escapeHtml(entry.status ?? '未收到响应')}</td><td>${entry.blocked ? '已拦截' : '未标记拦截'} ${escapeHtml(entry.error ?? '')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">无网络记录</p>'}
 <h4>错误记录</h4>${list(item.errors)}<a href="#case-directory">返回用例目录</a></article>`).join('');
-  const artifactHtml = artifacts.map(view => `<figure id="${view.anchor}"><figcaption>${view.artifact.scroll ? `滚动补拍 · ${escapeHtml(view.artifact.scroll.selector ?? '页面')} (x=${escapeHtml(view.artifact.scroll.x)}, y=${escapeHtml(view.artifact.scroll.y)}) · ` : ''}${escapeHtml(view.artifact.id)} · ${escapeHtml(view.artifact.kind)} · <code>${escapeHtml(view.artifact.path)}</code></figcaption>${view.artifact.scroll?.revealedSelectors?.length ? `<p>原先被裁切，滚动后完整可见的控件（按选择器复查）</p>${list(view.artifact.scroll.revealedSelectors)}` : ''}${view.href ? (view.image ? `<a href="${escapeHtml(view.href)}"><img src="${escapeHtml(view.href)}" alt="${escapeHtml(view.artifact.id)}" loading="lazy"></a>` : `<a href="${escapeHtml(view.href)}" download>查看 / 下载本地 JSON</a>`) : '<p class="muted">证据不可用或路径不安全，未生成链接。</p>'}</figure>`).join('');
+  const scrollDetails = (position: Artifact['scroll']) => {
+    if (!position) return '';
+    const path = position.ancestors?.map(parent => `${parent.selector ?? '页面'} (x=${parent.x}, y=${parent.y})`).join(' → ');
+    const state = position.stability;
+    return [
+      path ? `<p>外层滚动位置 ${escapeHtml(path)}</p>` : '',
+      state && (!state.settled || state.truncated) ? `<p>观察未完成，请复核 ${escapeHtml(state.reasons.join(', '))}</p>` : '',
+      position.findings?.length ? `<ul>${position.findings.map(renderFinding).join('')}</ul>` : ''
+    ].join('');
+  };
+  const artifactHtml = artifacts.map(view => `<figure id="${view.anchor}"><figcaption>${view.artifact.scroll ? `滚动补拍 · ${escapeHtml(view.artifact.scroll.selector ?? '页面')} (x=${escapeHtml(view.artifact.scroll.x)}, y=${escapeHtml(view.artifact.scroll.y)}) · ` : ''}${escapeHtml(view.artifact.id)} · ${escapeHtml(view.artifact.kind)} · <code>${escapeHtml(view.artifact.path)}</code></figcaption>${scrollDetails(view.artifact.scroll)}${view.artifact.scroll?.revealedSelectors?.length ? `<p>原先被裁切，滚动后完整可见的控件（按选择器复查）</p>${list(view.artifact.scroll.revealedSelectors)}` : ''}${view.href ? (view.image ? `<a href="${escapeHtml(view.href)}"><img src="${escapeHtml(view.href)}" alt="${escapeHtml(view.artifact.id)}" loading="lazy"></a>` : `<a href="${escapeHtml(view.href)}" download>查看 / 下载本地 JSON</a>`) : '<p class="muted">证据不可用或路径不安全，未生成链接。</p>'}</figure>`).join('');
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'">
@@ -196,8 +206,8 @@ export async function writeReport(report: RunReport, runDir: string, secrets: st
   const views = await Promise.all(safeReport.artifacts.map((artifact, index) => artifactView(artifact, index, root)));
   const json = `${JSON.stringify(safeReport, null, 2)}\n`;
   const html = renderHtml(safeReport, views);
-  await atomicWrite(join(root, 'report.json'), json);
   await atomicWrite(join(root, 'report.html'), html);
+  await atomicWrite(join(root, 'report.json'), json);
 }
 
 function pngDimensions(buffer: Buffer, label: string): { width: number; height: number } {
